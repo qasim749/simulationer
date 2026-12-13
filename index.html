@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Puppet Isles</title>
+<title>Simulationer</title>
 <style>
 :root{--ink:#43394f;--soft:#766b83;--line:#e3d8e3;--paper:#fffaf4;--card:#fff;--accent:#2f7f86;--accent-bg:#dff1ef;--warn:#a33d3d}
 *{box-sizing:border-box}
@@ -57,7 +57,7 @@ textarea{width:100%;min-height:110px;resize:vertical}textarea.code{font:13px/1.4
 </main>
 <aside>
   <header>
-    <h1>Puppet Isles</h1>
+    <h1>Simulationer</h1>
     <p id="clock"></p>
     <div class="row" id="speeds" role="group" aria-label="Game speed"></div>
   </header>
@@ -635,7 +635,7 @@ $('rescue').checked=CONFIG.rescueEggs; $('rescue').onchange=e=>CONFIG.rescueEggs
 // --- code
 async function copyText(t){ try { await navigator.clipboard.writeText(t); return true; } catch { const a=document.createElement('textarea'); a.value=t; document.body.append(a); a.select(); const ok=document.execCommand('copy'); a.remove(); return ok; } }
 $('askCopy').onclick=async()=>{ const q=$('ask').value.trim(); if(!q){ $('askMsg').textContent='Write your request first.'; return; }
-  const ok=await copyText(`Please change my Puppet Isles game.\nFile: ${decodeURIComponent(location.pathname).replace(/^\/(?=[A-Z]:)/i,'')}\n\nWhat I want:\n${q}\n\nMy current settings:\n${JSON.stringify(CONFIG)}`);
+  const ok=await copyText(`Please change my Simulationer game.\nFile: ${decodeURIComponent(location.pathname).replace(/^\/(?=[A-Z]:)/i,'')}\n\nWhat I want:\n${q}\n\nMy current settings:\n${JSON.stringify(CONFIG)}`);
   $('askMsg').textContent=ok?'Copied. Paste it into your Claude chat.':'Copying was blocked. Select your text and copy it by hand.'; };
 const EXAMPLES={
   'Give Qatar a feast':"// Fill every bush in Qatar\nfor (const bush of G.region('Qatar').bushes) bush.berries = bush.max;\nreturn 'Qatar is full of berries';",
