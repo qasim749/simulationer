@@ -1,0 +1,696 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Puppet Isles</title>
+<style>
+:root{--ink:#43394f;--soft:#766b83;--line:#e3d8e3;--paper:#fffaf4;--card:#fff;--accent:#2f7f86;--accent-bg:#dff1ef;--warn:#a33d3d}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;overflow:hidden}
+body{display:flex;font:15px/1.4 Nunito,ui-rounded,"Segoe UI",system-ui,sans-serif;color:var(--ink);background:var(--paper)}
+#stage{position:relative;flex:1;min-width:0;overflow:hidden;background:#a9dbe6}
+#world{display:block;width:100%;height:100%;touch-action:none;cursor:grab}
+#world.dragging{cursor:grabbing}#world.placing{cursor:copy}
+#mini{position:absolute;right:12px;bottom:12px;width:192px;height:125px;border:3px solid var(--ink);border-radius:12px;cursor:pointer;background:#a9dbe6}
+#inspect{position:absolute;left:12px;bottom:12px;width:268px;padding:12px 14px;background:var(--card);border:3px solid var(--ink);border-radius:16px}
+#inspect h2{font-size:17px;margin:0 28px 2px 0}
+#inspect .x{position:absolute;right:8px;top:8px;border:0;background:none;padding:2px 8px;font-size:18px}
+[hidden]{display:none!important}
+.bar{display:grid;grid-template-columns:52px 1fr 34px;gap:8px;align-items:center;font-size:13px;margin:3px 0}
+.bar div{height:8px;border-radius:4px;background:#eee5ec;overflow:hidden}.bar i{display:block;height:100%;background:var(--accent)}
+.bar span:last-child,.num{text-align:right;font-variant-numeric:tabular-nums}
+aside{width:356px;display:flex;flex-direction:column;border-left:3px solid var(--ink);background:var(--paper)}
+header{padding:12px 16px 10px}
+h1{font-size:20px;margin:0}
+#clock{color:var(--soft);font-size:14px;margin:0 0 8px}
+.row{display:flex;gap:6px;flex-wrap:wrap}
+button,select,input[type=text],textarea{font:inherit;color:inherit;background:var(--card);border:2px solid var(--line);border-radius:10px;padding:6px 10px}
+button{cursor:pointer;font-weight:600}button:hover{border-color:var(--accent)}
+button[aria-pressed=true],button[aria-selected=true]{background:var(--accent-bg);border-color:var(--accent)}
+button.main{background:var(--accent);border-color:var(--accent);color:#fff;width:100%;padding:9px}
+:focus-visible{outline:3px solid #e39a3b;outline-offset:1px}
+[role=tablist]{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;padding:0 16px 12px;border-bottom:2px solid var(--line)}
+[role=tablist] button{padding:6px 2px;font-size:14px}
+[role=tabpanel]{flex:1;overflow:auto;padding:14px 16px 24px}
+[role=tabpanel] h2{font-size:15px;margin:18px 0 6px}[role=tabpanel] h2:first-child{margin-top:0}
+p{margin:0 0 10px}.hint{color:var(--soft);font-size:13.5px}
+label{display:block;font-size:14px;margin:0 0 10px}label select,label input[type=text]{width:100%;margin-top:3px}
+label .v{float:right;font-variant-numeric:tabular-nums}input[type=range]{width:100%;accent-color:var(--accent);display:block;margin-top:4px}
+.chart{margin:0 0 12px}.chart div{display:flex;justify-content:space-between;font-size:14px}.chart b{font-variant-numeric:tabular-nums}
+.chart canvas{width:100%;height:66px;display:block}
+.big{font-size:34px;font-weight:700;line-height:1.1}
+.region{display:grid;grid-template-columns:1fr auto;width:100%;text-align:left;margin-bottom:7px;font-weight:400}
+.region b{font-weight:700}.region small{color:var(--soft);grid-column:1/-1;font-size:13px}
+.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:7px}.grid button{padding:4px;font-size:13px}.grid canvas{display:block;margin:auto;width:60px;height:60px}
+textarea{width:100%;min-height:110px;resize:vertical}textarea.code{font:13px/1.45 Consolas,monospace;min-height:150px}
+#codeOut{white-space:pre-wrap;font:13px Consolas,monospace;margin-top:8px}
+#preview{display:block;margin:0 auto 6px;width:150px;height:130px}
+@media(max-width:800px){body{flex-direction:column}#stage{flex:1 1 50%}aside{width:100%;height:48%;border-left:0;border-top:3px solid var(--ink)}#mini{width:120px;height:78px}#inspect{width:230px}}
+</style>
+</head>
+<body>
+<main id="stage">
+  <canvas id="world" aria-label="The puppet world. Move the mouse to an edge to look around, scroll to zoom, click a puppet to inspect it."></canvas>
+  <section id="inspect" hidden aria-label="Selected puppet"></section>
+  <canvas id="mini" width="384" height="250" aria-label="Map. Click to jump."></canvas>
+</main>
+<aside>
+  <header>
+    <h1>Puppet Isles</h1>
+    <p id="clock"></p>
+    <div class="row" id="speeds" role="group" aria-label="Game speed"></div>
+  </header>
+  <div role="tablist" id="tabs"></div>
+
+  <div role="tabpanel" id="tab-stats">
+    <label>Showing<select id="scope"></select></label>
+    <div class="big" id="popBig"></div>
+    <p class="hint" id="popSub"></p>
+    <div id="charts"></div>
+    <p class="hint" id="deaths"></p>
+  </div>
+  <div role="tabpanel" id="tab-teleport" hidden><p class="hint">Click a region to go there.</p><div id="regionList"></div></div>
+  <div role="tabpanel" id="tab-add" hidden>
+    <canvas id="preview" width="300" height="260" aria-hidden="true"></canvas>
+    <label>Region<select id="aRegion"></select></label>
+    <label>Sex<select id="aSex"><option value="F">Female</option><option value="M">Male</option></select></label>
+    <label>Body shape<select id="aShape"></select></label>
+    <div id="aSliders"></div>
+    <button class="main" id="aGo">Add puppet</button>
+    <p class="hint" id="aMsg" role="status"></p>
+  </div>
+  <div role="tabpanel" id="tab-decorate" hidden>
+    <p class="hint">Pick something, then click on land to place it. Decorations are saved on this computer.</p>
+    <div class="grid" id="decoGrid"></div>
+    <p></p><button id="decoClear">Remove all my decorations</button>
+  </div>
+  <div role="tabpanel" id="tab-settings" hidden>
+    <h2>Trait costs</h2>
+    <p class="hint">How much extra food and water each trait uses. 0 makes it free.</p>
+    <div id="costSliders"></div>
+    <h2>Food chain</h2>
+    <p class="hint">Predators eat people, people eat rocks, and rocks eat predators. 0 means none.</p>
+    <div id="chainSliders"></div>
+    <h2>Evolution</h2><div id="evoSliders"></div>
+    <label><input type="checkbox" id="rescue"> Send a newcomer egg when a region drops below its minimum</label>
+  </div>
+  <div role="tabpanel" id="tab-code" hidden>
+    <h2>Ask Claude for a change</h2>
+    <p class="hint">Describe what you want, copy it, and paste it into your Claude chat. Claude changes the game file, then you reload this page.</p>
+    <textarea id="ask" aria-label="Your request" placeholder="Make the puppets in Japan jump higher"></textarea>
+    <p></p><button class="main" id="askCopy">Copy request</button>
+    <p class="hint" id="askMsg" role="status"></p>
+    <h2>Try code yourself</h2>
+    <p class="hint">Runs right away. Reloading the page undoes its effects.</p>
+    <label>Example<select id="examples"></select></label>
+    <textarea id="code" class="code" spellcheck="false" aria-label="Code to run"></textarea>
+    <p></p><button class="main" id="run">Run code</button>
+    <div id="codeOut" role="status"></div>
+  </div>
+</aside>
+
+<script>
+'use strict';
+/* ============================================================
+   SETTINGS - the easiest things to change are all here
+   ============================================================ */
+const CONFIG = {
+  dayLength: 60,            // seconds in one day
+  daysPerSeason: 3,
+  growUpTime: 50,           // seconds from hatching to adult
+  lifespan: 360,            // average seconds a puppet lives
+  eggTime: 14,
+  mutation: 0.06,           // size of the random change at birth
+  cost: { speed: 1, size: 1, sight: 1 },  // trait costs, 0 = free
+  rescueEggs: true,         // newcomer egg when a region is under its minimum
+  sightPixels: 230,
+  // Food chain: predators eat people, people eat rocks, rocks eat predators
+  amount: { predators: 1, rocks: 1 },   // 0 = none, 2 = twice as many
+  predatorHunger: 50,       // seconds between meals
+  predatorStarve: 260,      // a predator dies after this long without food
+  rockHunger: 100,
+
+};
+const SEASONS = [
+  { name: 'Spring', food: 1.25, water: 1.2,  tint: 'rgba(255,190,220,.10)', bit: '#ffc4d8' },
+  { name: 'Summer', food: 1.1,  water: 0.85, tint: 'rgba(255,225,120,.12)', bit: null },
+  { name: 'Autumn', food: 1.0,  water: 1.0,  tint: 'rgba(240,150,70,.16)',  bit: '#e8a05c' },
+  { name: 'Winter', food: 0.7,  water: 0.95, tint: 'rgba(235,245,255,.34)', bit: '#ffffff' },
+];
+const WORLD = { w: 6000, h: 3900 };
+/* Qatar and Antarctica follow the player's design.
+   The other eight are PLACEHOLDERS until they are decided.
+   base = starting traits. heat = extra thirst. cold = extra hunger for small puppets. */
+const REGIONS = [
+  { name:'Qatar',      x:3500,y:1350,rx:540,ry:400, min:50,max:150, land:'#f3dfae', heat:1.25, cold:0,  base:{speed:1,size:1,sight:1},         deco:['palm'] },
+  { name:'Antarctica', x:3000,y:3430,rx:950,ry:300, min:10,max:50,  land:'#eef6fb', heat:0.8,  cold:.5, base:{speed:1.3,size:1.4,sight:1.35},  deco:['snowman'] },
+  { name:'Canada',     x:1250,y:650, rx:460,ry:330, min:20,max:80,  land:'#c3dfb4', heat:0.9,  cold:.2, base:{speed:1,size:1.1,sight:1},       deco:['pine'], placeholder:true },
+  { name:'Iceland',    x:2480,y:480, rx:340,ry:240, min:10,max:50,  land:'#cfe3d3', heat:0.8,  cold:.3, base:{speed:1.1,size:1.15,sight:1.1},  deco:['pine'], placeholder:true },
+  { name:'Hawaii',     x:520, y:1500,rx:310,ry:260, min:10,max:60,  land:'#bfe6b4', heat:1.05, cold:0,  base:{speed:1,size:.9,sight:1},        deco:['palm','flowers'], placeholder:true },
+  { name:'Amazon',     x:1500,y:2250,rx:470,ry:380, min:30,max:100, land:'#a9d9a0', heat:1,    cold:0,  base:{speed:1,size:.9,sight:.9},       deco:['palm','mushroom'], placeholder:true },
+  { name:'Kenya',      x:3000,y:2420,rx:440,ry:320, min:20,max:80,  land:'#e8dc9e', heat:1.15, cold:0,  base:{speed:1.15,size:1,sight:1.1},    deco:['flowers','bench'], placeholder:true },
+  { name:'India',      x:4650,y:1980,rx:430,ry:340, min:30,max:100, land:'#d3e0a0', heat:1.1,  cold:0,  base:{speed:1,size:1,sight:1},         deco:['flowers','palm'], placeholder:true },
+  { name:'Japan',      x:5350,y:900, rx:380,ry:310, min:20,max:80,  land:'#cfe5bd', heat:1,    cold:0,  base:{speed:1.05,size:.95,sight:1.05}, deco:['lantern','flowers'], placeholder:true },
+  { name:'Australia',  x:5280,y:2850,rx:460,ry:330, min:20,max:80,  land:'#eec79a', heat:1.2,  cold:0,  base:{speed:1.1,size:1,sight:1.05},    deco:['pine'], placeholder:true },
+];
+const LIMITS = { speed:[.4,2.5], size:[.5,2], sight:[.4,2.5] };
+
+/* ============================================================
+   ART - the player's own drawings, in the "art" folder next to this page
+   ============================================================ */
+const SHAPES = ['Person'];
+const ART = {}, tintCache = new Map();
+for (const n of ['person_body','person_face','rock','predator']) { const im = new Image(); im.onload = () => { ART[n] = im; tintCache.clear(); }; im.src = 'art/' + n + '.png'; }
+
+/* ============================================================ helpers */
+const R = Math.random, TAU = Math.PI*2;
+const rand = (a,b) => a + R()*(b-a), clamp = (v,a,b) => v<a?a:v>b?b:v, pick = a => a[R()*a.length|0];
+const gauss = () => Math.sqrt(-2*Math.log(1-R()))*Math.cos(TAU*R());
+const $ = id => document.getElementById(id);
+const dist = (a,b) => Math.hypot(a.x-b.x, a.y-b.y);
+const mod = (a,n) => ((a%n)+n)%n;
+const store = { get(k){ try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } }, set(k,v){ try { localStorage.setItem(k, JSON.stringify(v)); } catch {} } };
+const newName = () => pick(['Mo','Bo','Pip','Lu','Zu','Taff','Nib','Wob','Gum','Dot','Fig','Plu','Bub','Kiki','Sna','Yo'])+pick(['by','bo','la','kin','zee','ple','mo','do','lu','ster','ny','pop']);
+
+/* ============================================================ world */
+let time = 12, nextId = 1, decoId = 1;
+const totals = { born:0, hunger:0, thirst:0, 'old age':0, eaten:0, other:0 };
+const decorations = [];
+
+const edgeR = (r,a) => 1 + .06*Math.sin(3*a+r.p1) + .04*Math.sin(5*a+r.p2);
+function onLand(r,x,y,margin=.93){ const dx=(x-r.x)/r.rx, dy=(y-r.y)/r.ry; return Math.hypot(dx,dy) < edgeR(r,Math.atan2(dy,dx))*margin; }
+const regionAt = (x,y) => REGIONS.find(r => onLand(r,x,y,1));
+const pondR = w => w.r*Math.sqrt(.12+.88*w.water/w.cap);
+function landPoint(r, m=.85, clear=0){
+  for (let i=0;i<60;i++){ const a=R()*TAU, d=Math.sqrt(R())*m, x=r.x+Math.cos(a)*d*r.rx, y=r.y+Math.sin(a)*d*r.ry;
+    if (onLand(r,x,y,m) && r.ponds.every(w=>Math.hypot(w.x-x,w.y-y)>w.r+16+clear) && (!clear || r.bushes.every(b=>Math.hypot(b.x-x,b.y-y)>clear*2))) return {x,y}; }
+  return {x:r.x,y:r.y};
+}
+const traitCost = g => Math.max(.4, 1 + CONFIG.cost.speed*.5*(g.speed-1) + CONFIG.cost.size*.6*(g.size-1) + CONFIG.cost.sight*.3*(g.sight-1));
+const foodRate  = (g,r) => traitCost(g)*(1+r.cold*Math.max(0,1.5-g.size));
+const waterRate = (g,r) => 1.2*traitCost(g)*r.heat;
+
+function setupRegion(r,i){
+  r.id=i; r.p1=i*1.7; r.p2=i*2.9; r.puppets=[]; r.eggs=[]; r.ponds=[]; r.bushes=[]; r.ghosts=[]; r.rescueT=0; r.critters=[]; r.rockT=0; r.sproutT=0;
+  const path = k => { const p=new Path2D(); for(let j=0;j<=90;j++){ const a=j/90*TAU,q=edgeR(r,a); p.lineTo(r.x+Math.cos(a)*q*(r.rx+k), r.y+Math.sin(a)*q*(r.ry+k)); } p.closePath(); return p; };
+  r.shore=path(60); r.sand=path(24); r.grass=path(0);
+  const nP = r.rx>500?4:3, off=R()*TAU;
+  for(let j=0;j<nP;j++){ const a=off+j/nP*TAU; r.ponds.push({x:r.x+Math.cos(a)*r.rx*.5, y:r.y+Math.sin(a)*r.ry*.5, r:rand(50,62), cap:1500, water:1500}); }
+  // Food and water come back at the rate a full region of its starting puppets would use them.
+  r.refill = r.max*waterRate(r.base,r)*1.05/nP;
+  const nB = Math.max(9, Math.round(r.max/7));
+  for(let j=0;j<nB;j++){ const q=landPoint(r,.86,34); r.bushes.push({...q, berries:6, max:6, t:R()*5, wob:0}); }
+  r.berryRate = r.max*foodRate(r.base,r)*.95/22/nB;
+  r.tufts=[]; for(let j=0;j<60;j++){ const a=R()*TAU,d=Math.sqrt(R())*.9; r.tufts.push([r.x+Math.cos(a)*d*r.rx, r.y+Math.sin(a)*d*r.ry, R()]); }
+  for(let j=0;j<10;j++){ const q=landPoint(r,.9,18); decorations.push({id:decoId++,type:pick(r.deco),...q,natural:true}); }
+  const n = Math.round(r.min + (r.max-r.min)*.2), hue=i*36;
+  for(const k of ['rock','predator']) for(let j=0;j<Math.ceil(maxOf(r,k)*.6);j++) addCritter(r,k,{age:99});
+  for(let j=0;j<n;j++) addPuppet(r, starterGenes(r,hue), {age:rand(20,CONFIG.lifespan*.55), sex:j%2?'M':'F'});
+}
+function starterGenes(r,hue){
+  const g={hue:mod(hue+gauss()*35,360),shape:R()*SHAPES.length|0};
+  for(const t in LIMITS) g[t]=clamp(r.base[t]*(1+gauss()*.12),...LIMITS[t]);
+  return g;
+}
+function mixGenes(a,b){
+  const m=CONFIG.mutation, g={};
+  for(const t in LIMITS) g[t]=clamp((a[t]+b[t])/2*(1+gauss()*m),...LIMITS[t]);   // halfway between the parents, plus a small change
+  const d=mod(b.hue-a.hue+180,360)-180;                                          // blend colors the short way round the wheel
+  g.hue=mod(a.hue+d/2+gauss()*m*200,360);
+  g.shape=R()<m*.3?R()*SHAPES.length|0:pick([a,b]).shape;
+  return g;
+}
+function addPuppet(r,g,o={}){
+  const q=o.x!=null?{x:o.x,y:o.y}:landPoint(r);
+  const p={id:nextId++,name:newName(),region:r,g,sex:o.sex||(R()<.5?'F':'M'),x:q.x,y:q.y,age:o.age||0,life:CONFIG.lifespan*rand(.8,1.2),
+    gen:o.gen||1,mother:o.mother||null,father:o.father||null,kids:0,cool:rand(0,15),health:100,food:0,water:0,
+    act:'idle',actT:R(),hop:null,goal:null,face:R()<.5?-1:1,side:R()<.5?-1:1,blink:R()*4,seed:R()*9,want:null};
+  p.food=cap(p)*rand(.7,.95); p.water=cap(p)*rand(.7,.95);
+  r.puppets.push(p); return p;
+}
+const isAdult = p => p.age>=CONFIG.growUpTime;
+const grown = p => .5+.5*Math.min(1,p.age/CONFIG.growUpTime);
+const cap = p => 100*Math.pow(p.g.size,.6);
+const bodySize = p => 44*p.g.size*grown(p);
+
+function dayInfo(){
+  const d=CONFIG.dayLength, f=mod(time,d)/d, day=Math.floor(time/d);
+  const night = f<.62?0 : f<.72?(f-.62)/.1 : f<.93?1 : (1-f)/.07;
+  return { f, day, night, season:SEASONS[Math.floor(day/CONFIG.daysPerSeason)%4], year:Math.floor(day/(CONFIG.daysPerSeason*4))+1 };
+}
+
+/* ============================================================ simulation */
+function step(dt){
+  time+=dt; const D=dayInfo();
+  for(const r of REGIONS){
+    for(const w of r.ponds) w.water=Math.min(w.cap, w.water+r.refill*D.season.water*dt);
+    for(const b of r.bushes){ b.wob=Math.max(0,b.wob-dt*3); if(b.berries<b.max){ b.t+=r.berryRate*D.season.food*dt; if(b.t>=1){b.t=0;b.berries++;} } }
+    for(const p of r.puppets) stepPuppet(p,dt,D);
+    r.puppets=r.puppets.filter(p=>!p.dead);
+    for(const e of r.eggs){ e.t+=dt; if(e.t>=CONFIG.eggTime){ e.done=true; totals.born++; const b=addPuppet(r,e.g,{x:e.x,y:e.y,mother:e.mother,father:e.father,gen:e.gen}); b.act='idle'; b.actT=.6; } }
+    r.eggs=r.eggs.filter(e=>!e.done);
+    for(const k of r.critters) stepCritter(k,dt,D);
+    r.critters=r.critters.filter(k=>!k.dead);
+    restock(r,dt);
+    for(const g of r.ghosts) g.t+=dt; r.ghosts=r.ghosts.filter(g=>g.t<1.6);
+    r.rescueT+=dt;
+    if(CONFIG.rescueEggs && r.rescueT>5){ r.rescueT=0;
+      if(r.puppets.length+r.eggs.length<r.min){
+        const alive=r.puppets, g=alive.length>1?mixGenes(pick(alive).g,pick(alive).g):starterGenes(r,r.id*36);
+        r.eggs.push({...landPoint(r),t:0,g,mother:null,father:null,gen:1}); } }
+  }
+
+}
+/* ---- rocks and predators ---- */
+const KINDS={ rock:{label:'Rock',size:.95,speed:1.05,prey:'Predators',fear:'People'}, predator:{label:'Predator',size:1.3,speed:.95,prey:'People',fear:'Rocks'} };
+const countOf=(r,k)=>r.critters.reduce((n,c)=>n+(c.kind===k&&!c.dead),0);
+const maxOf=(r,k)=>Math.round(k==='rock' ? r.max/10*CONFIG.amount.rocks : Math.max(2,r.max/25)*CONFIG.amount.predators);
+function addCritter(r,kind,o={}){
+  const K=KINDS[kind], q=o.x!=null?{x:o.x,y:o.y}:landPoint(r);
+  const c={id:nextId++,kind,name:newName(),region:r,g:{size:K.size*rand(.9,1.1),speed:K.speed*rand(.93,1.07),sight:1,hue:0,shape:0},x:q.x,y:q.y,age:o.age||0,
+    full:rand(10,50),meals:0,act:'idle',actT:R(),hop:null,goal:null,face:R()<.5?-1:1,side:R()<.5?-1:1,blink:9,seed:R()*9,want:null};
+  r.critters.push(c); return c;
+}
+function removeCritter(c){ if(c.dead) return; c.dead=true; c.region.ghosts.push({x:c.x,y:c.y,t:0,s:bodySize(c)}); }
+function restock(r,dt){ // rocks slowly reappear, and predators sprout if a region has too few
+  for(const k of ['rock','predator']){ const m=maxOf(r,k); let extra=countOf(r,k)-m; for(const c of r.critters) if(extra>0&&c.kind===k&&!c.dead){ removeCritter(c); extra--; } }
+  const mr=maxOf(r,'rock'); if(countOf(r,'rock')<mr){ r.rockT+=dt; if(r.rockT>120/mr){ r.rockT=0; addCritter(r,'rock'); } }
+  if(countOf(r,'predator')<maxOf(r,'predator')/2){ r.sproutT+=dt; if(r.sproutT>40){ r.sproutT=0; addCritter(r,'predator'); } }
+}
+function stepCritter(c,dt,D){
+  if(c.dead) return; const r=c.region, rock=c.kind==='rock';
+  c.age+=dt; if(c.act!=='sleep') c.full-=dt;
+  if(!rock&&c.full<-CONFIG.predatorStarve) return removeCritter(c);
+  if(moveHop(c,dt)) return;
+  if(c.act==='sleep'){ if(D.night<.5&&D.f<.5){ c.act='idle'; c.actT=rand(0,1); } return; }
+  if(c.actT>0){ c.actT-=dt; if(c.actT>0) return; c.act='idle'; }
+  c.want=null;
+  if(D.night>.5){ c.act='sleep'; c.goal=null; return; }
+  const sight=CONFIG.sightPixels;
+  if(!rock){ const t=nearest(c,r.critters,o=>o.kind==='rock'&&o.full<0&&!o.dead&&o.act!=='sleep',95); if(t){ c.want='flee'; c.goal=null; return hopTo(c,awayFrom(c,t)); } }
+  // people are never hunted below a region's minimum, and the last predator is safe from rocks
+  if(c.full<0 && (rock ? countOf(r,'predator')>1 : r.puppets.length>r.min)){
+    c.want='hunt';
+    const q=nearest(c, rock?r.critters:r.puppets, o=>!o.dead&&(!rock||o.kind==='predator'), sight);
+    if(q){ if(dist(c,q)<(bodySize(c)+bodySize(q))*.42+6){
+        rock?removeCritter(q):kill(q,'eaten'); c.meals++; c.full=rock?CONFIG.rockHunger:CONFIG.predatorHunger; c.act='eat'; c.actT=1.3; c.want=null; c.goal=null; c.face=q.x>c.x?1:-1;
+        if(c.meals%(rock?1:2)===0 && countOf(r,c.kind)<maxOf(r,c.kind)) addCritter(r,c.kind,{x:c.x,y:c.y});
+        return; }
+      c.goal=null; return hopTo(c,{x:q.x,y:q.y,stop:8}); } }
+  if(!c.goal||dist(c,c.goal)<24||R()<.02){ if(c.goal&&R()<.6){ c.goal=null; c.actT=rand(.5,2.5); return; } c.goal={...landPoint(r),stop:4}; }
+  hopTo(c,c.goal);
+}
+const awayFrom=(p,t)=>{ const a=Math.atan2(p.y-t.y,p.x-t.x); return {x:p.x+Math.cos(a)*200,y:p.y+Math.sin(a)*200,stop:0}; };
+function moveHop(p,dt){
+  if(!p.hop) return false; const h=p.hop; h.t+=dt/h.dur; const u=clamp((h.t-.22)/.56,0,1);
+  p.x=h.x0+(h.x1-h.x0)*u; p.y=h.y0+(h.y1-h.y0)*u; if(h.t>=1) p.hop=null; return true;
+}
+function kill(p,cause){
+  if(p.dead) return; p.dead=true; p.cause=cause; totals[cause]=(totals[cause]||0)+1;
+  p.region.ghosts.push({x:p.x,y:p.y,t:0,s:bodySize(p)});
+}
+function ready(p){ const c=cap(p); return isAdult(p) && p.cool<=0 && p.food>c*.6 && p.water>c*.55 && p.act!=='love' && p.act!=='sleep' && !p.dead; }
+function stepPuppet(p,dt,D){
+  if(p.dead) return;
+  const r=p.region, c=cap(p), rest=p.act==='sleep'?.45:1, kid=isAdult(p)?1:.75;
+  p.age+=dt; p.cool-=dt; p.blink-=dt; if(p.blink<-.14) p.blink=rand(2,5);
+  p.food=Math.max(0,p.food-foodRate(p.g,r)*rest*kid*dt);
+  p.water=Math.max(0,p.water-waterRate(p.g,r)*rest*kid*dt);
+  if(p.food<=0||p.water<=0) p.health-=7*dt; else p.health=Math.min(100,p.health+3*dt);
+  if(p.health<=0) return kill(p,p.food<=0?'hunger':'thirst');
+  if(p.age>p.life) return kill(p,'old age');
+
+  if(moveHop(p,dt)) return;
+  if(p.act==='sleep'){ if((D.night<.5&&D.f<.5)||((p.food<c*.2||p.water<c*.2))) { p.act='idle'; p.actT=rand(0,1); } return; }
+  if(p.actT>0){ p.actT-=dt;
+    if(p.act==='drink'){ const w=p.ref, n=Math.min(26*dt,w.water,c-p.water); w.water-=n; p.water+=n; if(w.water<5||p.water>=c*.98) p.actT=0; }
+    if(p.actT>0) return;
+    if(p.act==='eat') p.food=Math.min(c,p.food+22);
+    if(p.act==='love') finishLove(p);
+    p.act='idle';
+  }
+  think(p,c,D);
+}
+function nearest(p,list,ok,range){ let b=null,bd=range; for(const o of list){ const d=Math.hypot(o.x-p.x,o.y-p.y)-(o.r||0); if(d<bd&&ok(o)){b=o;bd=d;} } return b; }
+function think(p,c,D){
+  const r=p.region, sight=CONFIG.sightPixels*p.g.sight, f=p.food/c, w=p.water/c, reach=bodySize(p)*.4;
+  p.want=null; let goal=null;
+  if(D.night>.5 && f>.25 && w>.25){ p.act='sleep'; p.goal=null; return; }
+  const threat=nearest(p,r.critters,o=>o.kind==='predator'&&o.full<0&&!o.dead&&o.act!=='sleep',sight*.5);
+  if(threat){ p.want='flee'; p.goal=null; return hopTo(p,awayFrom(p,threat)); }
+  const seekWater = w<.62&&w<=f, seekFood = f<.7&&!seekWater;
+  if(seekWater||(w<.4&&!seekFood)){ p.want='water'; const q=nearest(p,r.ponds,o=>o.water>60,sight);
+    if(q){ if(dist(p,q)<pondR(q)+reach+10){ p.act='drink'; p.actT=5; p.ref=q; p.face=q.x>p.x?1:-1; p.goal=null; return; } goal={x:q.x,y:q.y,stop:pondR(q)+reach+5}; } }
+  else if(seekFood){ p.want='food'; const b=nearest(p,r.bushes,o=>o.berries>0,sight);
+    const k=f<.5&&countOf(r,'rock')>2?nearest(p,r.critters,o=>o.kind==='rock'&&!o.dead,sight):null;
+    if(k&&(!b||dist(p,k)<dist(p,b))){ if(dist(p,k)<reach+bodySize(k)*.4+8){ removeCritter(k); p.food=Math.min(c,p.food+30); p.act='eat'; p.actT=1; p.face=k.x>p.x?1:-1; p.goal=null; return; } goal={x:k.x,y:k.y,stop:reach+8}; }
+    else if(b){ if(dist(p,b)<reach+26){ b.berries--; b.wob=1; p.act='eat'; p.actT=.55; p.face=b.x>p.x?1:-1; p.goal=null; return; } goal={x:b.x,y:b.y,stop:reach+20}; } }
+  else if(f<.92 && nearest(p,r.bushes,o=>o.berries>2,reach+28)){ const b=nearest(p,r.bushes,o=>o.berries>2,reach+28); b.berries--; b.wob=1; p.act='eat'; p.actT=.55; return; }
+  else if(ready(p) && r.puppets.length+r.eggs.length<r.max){ p.want='love';
+    const m=nearest(p,r.puppets,o=>o.sex!==p.sex&&ready(o),sight*1.3);
+    if(m){ const near=(bodySize(p)+bodySize(m))*.5+8;
+      if(dist(p,m)<near){ if(m.hop){ p.act='idle'; p.actT=.12; return; }
+        for(const [a,b] of [[p,m],[m,p]]){ a.act='love'; a.actT=1.7; a.mate=b; a.goal=null; a.want='love'; a.face=b.x>a.x?1:-1; } return; }
+      goal={x:m.x,y:m.y,stop:near-4}; } }
+  if(goal) p.goal=null; else {
+    if(!p.goal||dist(p,p.goal)<24||R()<.02){ if(!p.want&&p.goal&&R()<.6){ p.goal=null; p.act='idle'; p.actT=rand(.5,2); return; } p.goal={...landPoint(r),stop:4}; }
+    goal=p.goal; }
+  hopTo(p,goal);
+}
+function hopTo(p,goal){
+  const r=p.region, d=dist(p,goal), len=Math.min((30+6*p.g.size)*p.g.speed*Math.sqrt(grown(p)), Math.max(6,d-goal.stop+2)), a0=Math.atan2(goal.y-p.y,goal.x-p.x);
+  let hit=null;
+  for(const t of [0,.5,1,1.5,2.1,-.6,-1.2,-1.8,3]){ const a=a0+t*p.side, x=p.x+Math.cos(a)*len, y=p.y+Math.sin(a)*len;
+    if(!onLand(r,x,y)) continue;
+    if(r.ponds.some(w=>{ const m=pondR(w)+4, n=Math.hypot(w.x-x,w.y-y); return n<m && n<dist(p,w); })) continue;
+    hit={x,y}; break; }
+  if(!hit){ p.side*=-1; p.goal=null; hit={x:p.x+(r.x-p.x)*.05,y:p.y+(r.y-p.y)*.05}; }
+  // small sidestep so puppets do not stack on top of each other
+  const o=nearest(p,r.puppets,q=>q!==p&&q!==p.mate,20); if(o){ const s=p.id>o.id?7:-7, x=hit.x+s,y=hit.y+s*.5; if(onLand(r,x,y)&&!r.ponds.some(w=>Math.hypot(w.x-x,w.y-y)<pondR(w)+4)) hit={x,y}; }
+  if(Math.abs(hit.x-p.x)>3) p.face=hit.x>p.x?1:-1;
+  p.hop={t:0,dur:rand(.5,.58),x0:p.x,y0:p.y,x1:hit.x,y1:hit.y,h:(12+len*.42)};
+}
+function finishLove(p){
+  const m=p.mate; p.mate=null; p.want=null; p.cool=p.sex==='F'?38:14; p.food*=p.sex==='F'?.8:.92; p.kids++;
+  if(p.sex==='F'&&m&&p.region.puppets.length+p.region.eggs.length<p.region.max)
+    p.region.eggs.push({x:p.x,y:p.y+4,t:0,g:mixGenes(p.g,m.g),mother:{id:p.id,name:p.name},father:{id:m.id,name:m.name},gen:Math.max(p.gen,m.gen)+1});
+  else if(p.sex==='F') p.kids--;
+}
+
+/* ============================================================ puppet drawing */
+function tinted(key,src,hue){
+  const b=Math.round(hue/10)%36, k=key+b; let c=tintCache.get(k); if(c) return c;
+  c=document.createElement('canvas'); c.width=c.height=400; const x=c.getContext('2d');
+  x.drawImage(src,0,0,400,400); x.globalCompositeOperation='multiply'; x.fillStyle=`hsl(${b*10} 78% 80%)`; x.fillRect(0,0,400,400);
+  x.globalCompositeOperation='destination-in'; x.drawImage(src,0,0,400,400); tintCache.set(k,c); return c;
+}
+const INK='#43394f';
+function pose(p,now){ // squash and stretch
+  let sx=1,sy=1,z=0,air=0;
+  if(p.hop){ const t=p.hop.t;
+    if(t<.22){ const u=Math.sin(t/.22*Math.PI*.5); sy=1-.19*u; }
+    else if(t<.78){ const u=(t-.22)/.56; air=1; z=Math.sin(u*Math.PI)*p.hop.h; sy=1+.2*Math.abs(Math.cos(u*Math.PI))-.04; }
+    else { const u=(t-.78)/.22; sy=1-.18*Math.cos(u*Math.PI*1.5)*(1-u); }
+  } else if(p.act==='eat') sy=1+.07*Math.sin(now*22);
+  else if(p.act==='drink') sy=.92+.04*Math.sin(now*14);
+  else if(p.act==='sleep') sy=.84+.035*Math.sin(now*1.8+p.seed);
+  else if(p.act==='love') { z=Math.abs(Math.sin(now*9))*7; sy=1+.07*Math.cos(now*18); }
+  else sy=1+.025*Math.sin(now*3.2+p.seed);
+  sx=1/sy; return {sx,sy,z,air};
+}
+const LINE='#2b2433';
+function shadowAndRing(x,p,w,z){
+  x.fillStyle='rgba(67,57,79,.2)'; x.beginPath(); x.ellipse(p.x,p.y,w*(1-z/160),w*.34*(1-z/160),0,0,TAU); x.fill();
+  if(G.selected===p){ x.strokeStyle='#fff'; x.lineWidth=4; x.beginPath(); x.ellipse(p.x,p.y,w*1.35,w*.55,0,0,TAU); x.stroke(); x.strokeStyle=INK; x.lineWidth=1.5; x.stroke(); }
+}
+function stickLegs(x,p,air,legs,len,foot,lw){ // the little L-shaped legs from the drawing
+  x.strokeStyle=LINE; x.lineWidth=lw; x.lineCap=x.lineJoin='round'; x.beginPath();
+  legs.forEach((lx,i)=>{ const d=i?1:-1, kick=air?d*len*.5:0, l=air?len*.75:len; x.moveTo(lx,-len-lw); x.lineTo(lx+kick,-len+l); x.lineTo(lx+kick+d*foot,-len+l-(air?foot*.4:0)); }); x.stroke();
+}
+function drawPuppet(x,p,now,zoom){ // a person
+  const s=bodySize(p), {sx,sy,z,air}=pose(p,now), k=s/420, leg=46*k;
+  shadowAndRing(x,p,s*.4,z);
+  x.save(); x.translate(p.x,p.y-z); x.scale(p.face,1); stickLegs(x,p,air,[-50*k,18*k],leg,20*k,13*k);
+  x.translate(0,-leg); x.scale(sx,sy);
+  if(ART.person_body) x.drawImage(tinted('person',ART.person_body,p.g.hue),-225*k,-436*k,450*k,444*k);
+  else { x.fillStyle=`hsl(${p.g.hue} 70% 80%)`; x.strokeStyle=LINE; x.lineWidth=14*k; x.beginPath(); x.ellipse(0,-125*k,205*k,120*k,0,0,TAU); x.fill(); x.stroke(); }
+  if(zoom>.22) drawFace(x,p,k);
+  x.restore();
+  if(zoom>.4) drawMood(x,p,p.x,p.y-z-s*(.11+.98*sy)-5,now);
+}
+function drawFace(x,p,k){
+  const c=cap(p), sad=p.food<c*.25||p.water<c*.25, flee=p.want==='flee'&&p.act==='idle';
+  const eyes=p.act==='sleep'||p.blink<0?'closed':p.act==='love'||p.act==='eat'?'happy':'open', mouth=p.act==='eat'||p.act==='drink'||flee?'open':sad?'sad':'smile';
+  if(eyes==='open'&&mouth==='smile'&&ART.person_face){ x.drawImage(ART.person_face,-225*k,-436*k,450*k,444*k); return; } // the drawn face
+  x.strokeStyle=x.fillStyle=LINE; x.lineWidth=14*k; x.lineCap=x.lineJoin='round';
+  for(const [ex,d] of [[-72,-1],[49,1]]){ x.beginPath();
+    if(eyes==='closed') x.arc(ex*k,-192*k,17*k,Math.PI*.1,Math.PI*.9); else if(eyes==='happy') x.arc(ex*k,-174*k,17*k,Math.PI*1.1,Math.PI*1.9); else { x.arc(ex*k,-183*k,(flee?14:10)*k,0,TAU); x.fill(); continue; }
+    x.stroke(); }
+  x.beginPath();
+  if(mouth==='open'){ x.ellipse(-27*k,-66*k,24*k,27*k,0,0,TAU); x.fillStyle='#a8506a'; x.fill(); }
+  else if(mouth==='sad'){ x.moveTo(-75*k,-42*k); x.quadraticCurveTo(-25*k,-98*k,28*k,-44*k); }
+  else { x.moveTo(-87*k,-84*k); x.lineTo(-10*k,-38*k); x.quadraticCurveTo(22*k,-48*k,32*k,-88*k); }
+  x.stroke();
+}
+function drawCritter(x,p,now,zoom){
+  const s=bodySize(p), {sx,sy,z,air}=pose(p,now), rock=p.kind==='rock', img=ART[p.kind];
+  shadowAndRing(x,p,s*(rock?.46:.6),z); x.save(); x.translate(p.x,p.y-z); x.scale(p.face,1);
+  if(rock){ const k=s/190, leg=58*k; stickLegs(x,p,air,[-11*k,24*k],leg,28*k,9*k); x.translate(0,-leg); x.scale(sx,sy);
+    if(img) x.drawImage(img,-105*k,-186*k,210*k,194*k); else { x.fillStyle='#cdc8d6'; x.fillRect(-90*k,-180*k,180*k,180*k); } }
+  else { const k=s*1.5/570; x.scale(sx,sy); x.rotate(Math.sin(now*(p.want==='hunt'?9:2.5)+p.seed)*.07);
+    if(img) x.drawImage(img,-310*k,-357*k,592*k,366*k); else { x.fillStyle='#f58296'; x.beginPath(); x.arc(0,-170*k,170*k,0,TAU); x.fill(); } }
+  x.restore();
+  if(zoom>.4) drawMood(x,p,p.x,p.y-z-s*(rock?1.35:1)*sy-5,now);
+}
+function heart(x,cx,cy,r){ x.beginPath(); x.moveTo(cx,cy+r); x.bezierCurveTo(cx-r*1.7,cy-r*.2,cx-r*.8,cy-r*1.3,cx,cy-r*.4); x.bezierCurveTo(cx+r*.8,cy-r*1.3,cx+r*1.7,cy-r*.2,cx,cy+r); }
+function drawMood(x,p,cx,cy,now){
+  const m=p.act==='sleep'?'sleep':p.act==='love'?'love':p.act==='eat'||p.act==='drink'?null:p.want; if(!m) return;
+  if(m==='sleep'){ x.fillStyle='#fff'; x.strokeStyle=INK; x.lineWidth=3; x.lineJoin='round'; for(let i=0;i<2;i++){ const u=mod(now*.5+i*.5+p.seed,1); x.globalAlpha=1-u; x.font=`800 ${10+u*7}px Nunito,"Segoe UI",sans-serif`; x.strokeText('z',cx+6+u*9,cy-u*16); x.fillText('z',cx+6+u*9,cy-u*16); } x.globalAlpha=1; return; }
+  cy-=8+Math.sin(now*4+p.seed)*1.5;
+  x.fillStyle='#fffdf8'; x.strokeStyle=INK; x.lineWidth=1.8; x.beginPath(); x.arc(cx,cy,10.5,0,TAU); x.fill(); x.stroke();
+  if(m==='water'){ x.fillStyle='#5fb4dc'; x.beginPath(); x.moveTo(cx,cy-7); x.quadraticCurveTo(cx+9,cy+5,cx,cy+6); x.quadraticCurveTo(cx-9,cy+5,cx,cy-7); x.fill(); }
+  if(m==='food'){ x.fillStyle='#d9587a'; x.beginPath(); x.arc(cx,cy+1.5,5,0,TAU); x.fill(); x.strokeStyle='#5d9a5a'; x.lineWidth=2; x.beginPath(); x.moveTo(cx,cy-3); x.lineTo(cx+3,cy-7); x.stroke(); }
+  if(m==='flee'||m==='hunt'){ x.fillStyle=m==='flee'?'#c2452d':LINE; x.textAlign='center'; x.font='800 15px Nunito,"Segoe UI",sans-serif'; if(m==='flee') x.fillText('!',cx,cy+5.5); else { x.beginPath(); for(const d of [-1,1]){ x.moveTo(cx+d*5.5,cy-4); x.lineTo(cx+d*1,cy-4); x.lineTo(cx+d*3.2,cy+5); x.closePath(); } x.fill(); } x.textAlign='left'; }
+  if(m==='love'){ x.fillStyle='#ee7d9b'; heart(x,cx,cy,5.5); x.fill(); }
+}
+
+/* ============================================================ scenery drawing */
+const DECOS=['palm','pine','flowers','rock','mushroom','snowman','lantern','arch','bench'];
+function blob(x,fill,fn,lw=2.5){ x.beginPath(); fn(); x.fillStyle=fill; x.fill(); x.strokeStyle=INK; x.lineWidth=lw; x.stroke(); }
+function drawDeco(x,d,night=0){
+  x.save(); x.translate(d.x,d.y); x.lineJoin='round'; x.lineCap='round';
+  x.fillStyle='rgba(67,57,79,.16)'; x.beginPath(); x.ellipse(0,0,20,7,0,0,TAU); x.fill();
+  const E=(cx,cy,rx,ry,a=0)=>()=>x.ellipse(cx,cy,rx,ry,a,0,TAU);
+  switch(d.type){
+    case 'palm': blob(x,'#c99f74',()=>{x.moveTo(-5,0);x.quadraticCurveTo(-4,-30,4,-56);x.lineTo(10,-55);x.quadraticCurveTo(4,-28,6,0);x.closePath();}); for(const a of [-2.8,-.35,-2.2,-.95,-1.57]) blob(x,'#86c58a',()=>{ const c=Math.cos(a),s=Math.sin(a); x.moveTo(7,-56); x.quadraticCurveTo(7+c*22-6,-56+s*22-14,7+c*36,-50+s*24); x.quadraticCurveTo(7+c*18,-52+s*10,7,-56); },2); break;
+    case 'pine': blob(x,'#b08968',()=>x.rect(-5,-12,10,12)); for(let i=0;i<3;i++) blob(x,['#7dbb96','#8cc7a3','#9bd3b0'][i],()=>{const w=24-i*6,y=-10-i*17;x.moveTo(-w,y);x.quadraticCurveTo(0,y+7,w,y);x.lineTo(0,y-28);x.closePath();}); break;
+    case 'flowers': for(const [a,b,c] of [[-12,-12,'#f5a3b7'],[2,-19,'#fff0a8'],[14,-10,'#c3aef0']]){ x.strokeStyle='#6aa56f'; x.lineWidth=3; x.beginPath(); x.moveTo(a*.6,0); x.lineTo(a,b); x.stroke(); for(let i=0;i<5;i++){ const q=i/5*TAU; x.fillStyle=c; x.beginPath(); x.arc(a+Math.cos(q)*5,b+Math.sin(q)*5,4,0,TAU); x.fill(); } x.fillStyle='#e9a84c'; x.beginPath(); x.arc(a,b,3,0,TAU); x.fill(); } break;
+    case 'rock': blob(x,'#cfc9d6',()=>{x.moveTo(-20,0);x.quadraticCurveTo(-22,-18,-6,-22);x.quadraticCurveTo(12,-26,18,-10);x.quadraticCurveTo(22,0,16,1);x.closePath();}); break;
+    case 'mushroom': blob(x,'#fff4e4',()=>x.roundRect(-6,-16,12,17,5)); blob(x,'#ec8f8f',()=>{x.moveTo(-18,-14);x.quadraticCurveTo(-16,-36,0,-36);x.quadraticCurveTo(16,-36,18,-14);x.closePath();}); x.fillStyle='#fff'; for(const q of [[-7,-22],[5,-28],[9,-19]]){x.beginPath();x.arc(...q,3,0,TAU);x.fill();} break;
+    case 'snowman': blob(x,'#fff',E(0,-13,17,15)); blob(x,'#fff',E(0,-35,12,11)); x.fillStyle=INK; for(const q of [[-4,-37],[4,-37],[0,-17],[0,-10]]){x.beginPath();x.arc(...q,1.8,0,TAU);x.fill();} blob(x,'#f0a04b',()=>{x.moveTo(0,-34);x.lineTo(10,-32);x.lineTo(0,-31);x.closePath();},1); break;
+    case 'lantern': blob(x,'#a98f9d',()=>x.rect(-3,-30,6,30)); if(night>0){x.fillStyle=`rgba(255,225,130,${.35*night})`;x.beginPath();x.arc(0,-39,34,0,TAU);x.fill();} blob(x,'#ffd98a',()=>x.roundRect(-10,-50,20,22,5)); blob(x,'#d97a7a',()=>{x.moveTo(-14,-49);x.lineTo(0,-60);x.lineTo(14,-49);x.closePath();}); break;
+    case 'arch': x.strokeStyle=INK; x.lineWidth=13; x.beginPath(); x.moveTo(-22,0); x.lineTo(-22,-26); x.arc(0,-26,22,Math.PI,0); x.lineTo(22,0); x.stroke(); x.strokeStyle='#9fcf9d'; x.lineWidth=8; x.stroke(); for(let i=0;i<7;i++){const a=Math.PI+i/6*Math.PI;x.fillStyle=i%2?'#fff0a8':'#f5a3b7';x.beginPath();x.arc(Math.cos(a)*22,-26+Math.sin(a)*22,5,0,TAU);x.fill();} break;
+    case 'bench': blob(x,'#b98d6c',()=>x.rect(-20,-9,5,10)); blob(x,'#b98d6c',()=>x.rect(15,-9,5,10)); blob(x,'#dcb08a',()=>x.roundRect(-24,-28,48,8,3)); blob(x,'#dcb08a',()=>x.roundRect(-24,-15,48,8,3)); break;
+  }
+  x.restore();
+}
+function drawBush(x,b,now){
+  x.save(); x.translate(b.x,b.y); x.fillStyle='rgba(67,57,79,.18)'; x.beginPath(); x.ellipse(0,2,28,9,0,0,TAU); x.fill();
+  x.rotate(Math.sin(now*30)*.06*b.wob);
+  blob(x,'#8fcb8d',()=>{x.moveTo(-26,0);x.bezierCurveTo(-38,-14,-24,-26,-18,-24);x.bezierCurveTo(-14,-42,14,-42,18,-24);x.bezierCurveTo(26,-27,38,-12,26,0);x.quadraticCurveTo(0,6,-26,0);});
+  const S=[[-16,-11],[0,-28],[15,-13],[-7,-19],[9,-22],[1,-8]];
+  for(let i=0;i<b.berries&&i<S.length;i++){ x.fillStyle='#d9587a'; x.beginPath(); x.arc(S[i][0],S[i][1],4.6,0,TAU); x.fill(); x.strokeStyle=INK; x.lineWidth=1.3; x.stroke(); x.fillStyle='#ffd3de'; x.beginPath(); x.arc(S[i][0]-1.4,S[i][1]-1.5,1.3,0,TAU); x.fill(); }
+  x.restore();
+}
+function drawEgg(x,e,now){
+  const u=e.t/CONFIG.eggTime, s=13*Math.sqrt(e.g.size); x.save(); x.translate(e.x,e.y); x.fillStyle='rgba(67,57,79,.18)'; x.beginPath(); x.ellipse(0,0,s*.9,s*.3,0,0,TAU); x.fill();
+  if(u>.7) x.rotate(Math.sin(now*26)*.16*(u-.7)/.3);
+  blob(x,`hsl(${e.g.hue} 70% 90%)`,()=>{x.moveTo(0,0);x.bezierCurveTo(s*1.1,0,s*.9,-s*2.2,0,-s*2.2);x.bezierCurveTo(-s*.9,-s*2.2,-s*1.1,0,0,0);},2);
+  x.fillStyle=`hsl(${e.g.hue} 60% 72%)`; for(const q of [[-.3,-.6,.17],[.3,-1,.14],[-.1,-1.6,.13]]){x.beginPath();x.arc(q[0]*s,q[1]*s,q[2]*s,0,TAU);x.fill();}
+  x.restore();
+}
+
+/* ============================================================ camera and rendering */
+const cv=$('world'), cx=cv.getContext('2d'), cam={x:3500,y:1350,z:.95,to:null}, mouse={x:0,y:0,in:false,moved:false,down:null};
+let W=800,H=600,DPR=1,tool=null,follow=false,last=0;
+const still=matchMedia('(prefers-reduced-motion: reduce)').matches;
+function resize(){ const b=$('stage').getBoundingClientRect(); DPR=Math.min(2,devicePixelRatio||1); W=b.width; H=b.height; cv.width=W*DPR; cv.height=H*DPR; }
+new ResizeObserver(()=>{ resize(); if(last) render(last/1000); }).observe($('stage')); resize();
+const toWorld=(sx,sy)=>({x:(sx-W/2)/cam.z+cam.x,y:(sy-H/2)/cam.z+cam.y});
+function moveCamera(dt){
+  if(cam.to){ const k=1-Math.exp(-dt*5); cam.x+=(cam.to.x-cam.x)*k; cam.y+=(cam.to.y-cam.y)*k; cam.z+=(cam.to.z-cam.z)*k; if(Math.hypot(cam.to.x-cam.x,cam.to.y-cam.y)<2) cam.to=null; }
+  let vx=0,vy=0; const E=70;
+  if(mouse.in&&mouse.moved&&!mouse.down){ if(mouse.x<E)vx=-(1-mouse.x/E); else if(mouse.x>W-E)vx=1-(W-mouse.x)/E; if(mouse.y<E)vy=-(1-mouse.y/E); else if(mouse.y>H-E)vy=1-(H-mouse.y)/E; }
+  if(keys.ArrowLeft||keys.a)vx=-1; if(keys.ArrowRight||keys.d)vx=1; if(keys.ArrowUp||keys.w)vy=-1; if(keys.ArrowDown||keys.s)vy=1;
+  if(vx||vy){ follow=false; cam.to=null; cam.x+=vx*dt*900/cam.z; cam.y+=vy*dt*900/cam.z; }
+  if(follow&&G.selected){ cam.x+=(G.selected.x-cam.x)*Math.min(1,dt*4); cam.y+=(G.selected.y-cam.y)*Math.min(1,dt*4); }
+  cam.x=clamp(cam.x,0,WORLD.w); cam.y=clamp(cam.y,0,WORLD.h);
+}
+const bits=Array.from({length:46},()=>({x:R(),y:R(),s:rand(2,4.5),v:rand(.03,.08)}));
+function render(now){
+  const x=cx,D=dayInfo(); x.setTransform(DPR,0,0,DPR,0,0); x.fillStyle='#a9dbe6'; x.fillRect(0,0,W,H);
+  x.save(); x.translate(W/2,H/2); x.scale(cam.z,cam.z); x.translate(-cam.x,-cam.y);
+  const a=toWorld(0,0),b=toWorld(W,H), see=(o,m=80)=>o.x>a.x-m&&o.x<b.x+m&&o.y>a.y-m&&o.y<b.y+m+60;
+  x.strokeStyle='rgba(255,255,255,.5)'; x.lineWidth=3; x.lineCap='round'; x.beginPath();
+  for(let gy=Math.floor(a.y/170);gy<=b.y/170;gy++) for(let gx=Math.floor(a.x/230);gx<=b.x/230;gx++){ const px=gx*230+(gy&1)*115+mod(gx*71+gy*37,90)+Math.sin(now*.6+gx+gy)*9, py=gy*170+mod(gx*53,80); x.moveTo(px,py); x.quadraticCurveTo(px+11,py-9,px+22,py); x.quadraticCurveTo(px+33,py-9,px+44,py); }
+  x.stroke();
+  const ents=[];
+  for(const r of REGIONS){
+    if(r.x+r.rx*1.2+70<a.x||r.x-r.rx*1.2-70>b.x||r.y+r.ry*1.2+70<a.y||r.y-r.ry*1.2-70>b.y) continue;
+    x.fillStyle='rgba(255,255,255,.32)'; x.fill(r.shore);
+    x.fillStyle='#fbefd2'; x.fill(r.sand); x.strokeStyle=INK; x.lineWidth=4; x.stroke(r.sand);
+    x.fillStyle=r.land; x.fill(r.grass); x.fillStyle=D.season.tint; x.fill(r.grass);
+    x.strokeStyle='rgba(67,57,79,.16)'; x.lineWidth=2.5; x.beginPath(); for(const t of r.tufts){ x.moveTo(t[0]-5,t[1]-5); x.lineTo(t[0]-2,t[1]); x.lineTo(t[0],t[1]-8); x.lineTo(t[0]+2,t[1]); x.lineTo(t[0]+5,t[1]-5); } x.stroke();
+    for(const w of r.ponds){ const q=pondR(w); x.fillStyle='rgba(150,115,80,.28)'; x.beginPath(); x.ellipse(w.x,w.y,w.r+7,w.r+7,0,0,TAU); x.fill();
+      x.fillStyle='#82c9e4'; x.strokeStyle=INK; x.lineWidth=3; x.beginPath(); x.arc(w.x,w.y,q,0,TAU); x.fill(); x.stroke();
+      x.strokeStyle='rgba(255,255,255,.75)'; x.beginPath(); x.arc(w.x,w.y,q*(.45+.06*Math.sin(now*1.5+w.x)),3.5,4.9); x.stroke(); }
+    for(const o of r.bushes) if(see(o)) ents.push([o.y,0,o]);
+    for(const o of r.eggs) if(see(o)) ents.push([o.y,1,o]);
+    for(const o of r.puppets) if(see(o)) ents.push([o.y,2,o]);
+    for(const o of r.critters) if(see(o)) ents.push([o.y,4,o]);
+    for(const o of r.ghosts) if(see(o)) ents.push([o.y+500,5,o]);
+  }
+  for(const o of decorations) if(see(o)) ents.push([o.y,3,o]);
+
+  ents.sort((p,q)=>p[0]-q[0]);
+  for(const [,k,o] of ents) k===0?drawBush(x,o,now):k===1?drawEgg(x,o,now):k===2?drawPuppet(x,o,now,cam.z):k===3?drawDeco(x,o,D.night):k===4?drawCritter(x,o,now,cam.z):drawGhost(x,o);
+  x.restore();
+  if(D.night>0){ x.fillStyle=`rgba(52,48,110,${.42*D.night})`; x.fillRect(0,0,W,H); }
+  if(D.season.bit&&!still){ x.fillStyle=D.season.bit; x.globalAlpha=.8; for(const q of bits){ const px=mod(q.x+now*q.v*.4+Math.sin(now+q.s)*.01,1)*W, py=mod(q.y+now*q.v,1)*H; x.beginPath(); x.arc(px,py,q.s,0,TAU); x.fill(); } x.globalAlpha=1; }
+  // region names stay readable at night
+  x.textAlign='center'; x.lineJoin='round'; x.font='800 20px Nunito,"Segoe UI",sans-serif';
+  for(const r of REGIONS){ const sx=(r.x-cam.x)*cam.z+W/2, sy=(r.y-r.ry*1.1-44-cam.y)*cam.z+H/2; if(sx<-100||sx>W+100||sy<-20||sy>H+20) continue; x.strokeStyle='#fffaf4'; x.lineWidth=6; x.strokeText(r.name,sx,sy); x.fillStyle=INK; x.fillText(r.name,sx,sy); }
+  x.textAlign='left';
+}
+function drawGhost(x,g){ const u=g.t/1.6; x.globalAlpha=(1-u)*.85; x.fillStyle='#fff'; x.strokeStyle=INK; x.lineWidth=2; const s=g.s*.42,y=g.y-u*50; x.beginPath(); x.arc(g.x,y-s,s,Math.PI,0); x.lineTo(g.x+s,y); x.lineTo(g.x+s/2,y-5); x.lineTo(g.x,y); x.lineTo(g.x-s/2,y-5); x.lineTo(g.x-s,y); x.closePath(); x.fill(); x.stroke(); x.fillStyle=INK; for(const d of [-1,1]){x.beginPath();x.arc(g.x+d*s*.35,y-s,s*.12,0,TAU);x.fill();} x.globalAlpha=1; }
+function drawMini(){
+  const c=$('mini'),x=c.getContext('2d'),k=c.width/WORLD.w; x.setTransform(1,0,0,1,0,0); x.fillStyle='#a9dbe6'; x.fillRect(0,0,c.width,c.height);
+  x.setTransform(k,0,0,k,0,0); for(const r of REGIONS){ x.fillStyle=r.land; x.fill(r.sand); x.strokeStyle=INK; x.lineWidth=18; x.stroke(r.sand); }
+  x.strokeStyle='#c2452d'; x.lineWidth=34; x.strokeRect(cam.x-W/2/cam.z,cam.y-H/2/cam.z,W/cam.z,H/cam.z);
+}
+
+/* ============================================================ mouse and keyboard */
+const keys={};
+const typing=()=>/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName||'');
+addEventListener('keydown',e=>{ if(typing()||e.ctrlKey||e.metaKey) return; keys[e.key.length===1?e.key.toLowerCase():e.key]=true; if(e.key==='Escape'){ setTool(null); select(null); } });
+addEventListener('keyup',e=>{ delete keys[e.key.length===1?e.key.toLowerCase():e.key]; }); addEventListener('blur',()=>{ for(const k in keys) delete keys[k]; mouse.in=false; });
+const at=e=>{ const b=cv.getBoundingClientRect(); mouse.x=e.clientX-b.left; mouse.y=e.clientY-b.top; };
+cv.addEventListener('pointerdown',e=>{ at(e); document.activeElement?.blur?.(); mouse.down={x:mouse.x,y:mouse.y,cx:cam.x,cy:cam.y,drag:false}; cv.setPointerCapture(e.pointerId); });
+cv.addEventListener('pointermove',e=>{ at(e); mouse.in=e.pointerType==='mouse'; mouse.moved=true; const d=mouse.down; if(d){ if(!d.drag&&Math.hypot(mouse.x-d.x,mouse.y-d.y)>5){ d.drag=true; follow=false; cam.to=null; cv.classList.add('dragging'); } if(d.drag){ cam.x=d.cx-(mouse.x-d.x)/cam.z; cam.y=d.cy-(mouse.y-d.y)/cam.z; } } });
+cv.addEventListener('pointerup',e=>{ at(e); const d=mouse.down; mouse.down=null; cv.classList.remove('dragging'); if(d&&!d.drag) click(toWorld(mouse.x,mouse.y)); });
+cv.addEventListener('pointercancel',()=>{ mouse.down=null; cv.classList.remove('dragging'); });
+cv.addEventListener('pointerleave',()=>mouse.in=false);
+cv.addEventListener('wheel',e=>{ e.preventDefault(); at(e); const q=toWorld(mouse.x,mouse.y); cam.to=null; cam.z=clamp(cam.z*Math.exp(-e.deltaY*.0012),.13,2.6); if(!follow){ const n=toWorld(mouse.x,mouse.y); cam.x+=q.x-n.x; cam.y+=q.y-n.y; } },{passive:false});
+$('mini').addEventListener('click',e=>{ const b=e.target.getBoundingClientRect(); follow=false; cam.to={x:(e.clientX-b.left)/b.width*WORLD.w,y:(e.clientY-b.top)/b.height*WORLD.h,z:cam.z}; });
+function saveDeco(){ store.set('puppet-isles-deco',decorations.filter(d=>!d.natural).map(({type,x,y})=>({type,x,y}))); }
+function click(q){
+  if(tool==='remove'){ let b=-1,bd=40; decorations.forEach((d,i)=>{ const n=Math.hypot(d.x-q.x,d.y-18-q.y); if(n<bd){bd=n;b=i;} }); if(b>=0){ decorations.splice(b,1); saveDeco(); } return; }
+  if(tool){ const r=regionAt(q.x,q.y); if(r&&!r.ponds.some(w=>Math.hypot(w.x-q.x,w.y-q.y)<w.r)){ decorations.push({id:decoId++,type:tool,x:q.x,y:q.y}); saveDeco(); } return; }
+  let best=null,bd=1e9; for(const r of REGIONS) for(const p of [...r.puppets,...r.critters]){ const s=bodySize(p), d=Math.hypot(p.x-q.x,p.y-s*.5-pose(p,0).z-q.y); if(d<Math.max(s*.65,14/cam.z)&&d<bd){bd=d;best=p;} }
+  select(best);
+}
+function select(p){ G.selected=p; follow=false; lastInspect=''; updateInspect(); }
+function goTo(r){ follow=false; cam.to={x:r.x,y:r.y,z:clamp(Math.min(W/(r.rx*2.3),H/(r.ry*2.5)),.35,1.1)}; }
+
+/* ============================================================ sidebar */
+const opt=(v,t)=>{ const o=document.createElement('option'); o.value=v; o.textContent=t; return o; };
+let speed=1, tab='stats', lastInspect='';
+for(const [v,t] of [[0,'Pause'],[1,'1×'],[2,'2×'],[5,'5×'],[10,'10×']]){ const b=document.createElement('button'); b.textContent=t; b.dataset.v=v; b.onclick=()=>setSpeed(v); $('speeds').append(b); }
+function setSpeed(v){ speed=v; for(const b of $('speeds').children) b.setAttribute('aria-pressed',+b.dataset.v===v); }
+const TABS={stats:'Stats',teleport:'Teleport',add:'Add puppet',decorate:'Decorate',settings:'Settings',code:'Code'};
+for(const k in TABS){ const b=document.createElement('button'); b.role='tab'; b.textContent=TABS[k]; b.id='t-'+k; b.setAttribute('aria-controls','tab-'+k); $('tab-'+k).setAttribute('aria-labelledby',b.id); b.onclick=()=>openTab(k); $('tabs').append(b); }
+function openTab(k){ tab=k; for(const n in TABS){ $('tab-'+n).hidden=n!==k; $('t-'+n).setAttribute('aria-selected',n===k); } if(k!=='decorate') setTool(null); updateSide(); }
+
+function slider(box,label,min,max,stepv,val,fmt,fn){ const l=document.createElement('label'), v=document.createElement('span'), i=document.createElement('input'); v.className='v'; i.type='range'; i.min=min;i.max=max;i.step=stepv;i.value=val; v.textContent=fmt(val); l.append(label,v,i); i.oninput=()=>{ v.textContent=fmt(+i.value); fn(+i.value); }; $(box).append(l); return {set(n){ i.value=n; v.textContent=fmt(+i.value); fn(+i.value); }}; }
+const times=v=>v.toFixed(2).replace(/0$/,'')+'×';
+
+// --- stats
+$('scope').append(opt('all','All regions')); REGIONS.forEach((r,i)=>$('scope').append(opt(i,r.name)));
+const CH=[['pop','Population',v=>Math.round(v)],['speed','Average speed',v=>v.toFixed(2)],['size','Average size',v=>v.toFixed(2)],['sight','Average sight',v=>v.toFixed(2)],['rock','Rocks',v=>Math.round(v)],['predator','Predators',v=>Math.round(v)],['hue','Colors','']];
+let history=[], sampleGap=2, nextSample=0, hoverI=null; const chartEls={};
+for(const [k,t] of CH){ const d=document.createElement('div'); d.className='chart'; d.innerHTML=`<div><span>${t}</span><b></b></div><canvas role="img" aria-label="${t} over time"></canvas>`; $('charts').append(d); const c=d.querySelector('canvas'); chartEls[k]={c,v:d.querySelector('b')};
+  c.onpointermove=e=>{ const b=c.getBoundingClientRect(); hoverI=clamp((e.clientX-b.left)/(b.width-34),0,1); drawCharts(); }; c.onpointerleave=()=>{ hoverI=null; drawCharts(); }; }
+$('scope').onchange=()=>updateSide();
+function summarize(list,rs=[]){ const o={rock:rs.reduce((a,r)=>a+countOf(r,'rock'),0),predator:rs.reduce((a,r)=>a+countOf(r,'predator'),0),pop:list.length,speed:0,size:0,sight:0,hue:new Array(12).fill(0)}; for(const p of list){ o.speed+=p.g.speed;o.size+=p.g.size;o.sight+=p.g.sight;o.hue[p.g.hue/30|0]++; } const n=list.length||1; o.speed/=n;o.size/=n;o.sight/=n; return o; }
+function sample(){ if(time<nextSample) return; nextSample=time+sampleGap; history.push({t:time,r:[...REGIONS.map(r=>summarize(r.puppets,[r])),summarize(REGIONS.flatMap(r=>r.puppets),REGIONS)]}); if(history.length>400){ history=history.filter((_,i)=>i%2===0); sampleGap*=2; } }
+const dayLabel=t=>'Day '+(Math.floor(t/CONFIG.dayLength)+1);
+function drawCharts(){
+  const i=$('scope').value==='all'?REGIONS.length:+$('scope').value, data=history.map(h=>h.r[i]); if(!data.length) return;
+  const hi=hoverI==null?null:Math.round(hoverI*(data.length-1));
+  for(const [k,,fmt] of CH){ const {c,v}=chartEls[k], w=c.clientWidth,h=66; if(!w) continue; if(c.width!==Math.round(w*DPR)){ c.width=Math.round(w*DPR); c.height=h*DPR; }
+    const x=c.getContext('2d'); x.setTransform(DPR,0,0,DPR,0,0); x.clearRect(0,0,w,h); const pw=w-34, top=6, bot=h-15, X=j=>data.length<2?0:j/(data.length-1)*pw;
+    x.font='11px "Segoe UI",sans-serif'; x.fillStyle='#766b83'; x.textAlign='left'; x.fillText(dayLabel(history[0].t),0,h-2); x.textAlign='right'; x.fillText(hi==null?'Now':dayLabel(history[hi].t),pw,h-2); x.textAlign='left';
+    if(k==='hue'){ const bw=pw/data.length; data.forEach((d,j)=>{ let y=top; d.hue.forEach((n,q)=>{ const hh=d.pop?n/d.pop*(bot-top):0; x.fillStyle=`hsl(${q*30+15} 62% 72%)`; x.fillRect(j*bw,y,bw+.6,hh); y+=hh; }); }); x.fillStyle='#766b83'; x.fillText('share',pw+4,(top+bot)/2+4); v.textContent=hi==null?'':dayLabel(history[hi].t); }
+    else { const vals=data.map(d=>d[k]); let lo=Math.min(...vals),up=Math.max(...vals); if(k==='pop'||k==='rock'||k==='predator'){ lo=0; up=Math.max(10,up); } else { const m=(lo+up)/2, s=Math.max(.1,(up-lo)*.6); lo=m-s; up=m+s; }
+      const Y=n=>bot-(n-lo)/(up-lo)*(bot-top); x.strokeStyle='#e3d8e3'; x.lineWidth=1; x.beginPath(); x.moveTo(0,bot); x.lineTo(pw,bot); x.moveTo(0,top); x.lineTo(pw,top); x.stroke(); x.fillText(fmt(up),pw+4,top+5); x.fillText(fmt(lo),pw+4,bot+3);
+      x.strokeStyle='#2f7f86'; x.lineWidth=2; x.lineJoin='round'; x.beginPath(); vals.forEach((n,j)=>x.lineTo(X(j),Y(n))); x.stroke();
+      const q=hi??vals.length-1; x.fillStyle='#2f7f86'; x.strokeStyle='#fffaf4'; x.beginPath(); x.arc(clamp(X(q),4,pw),Y(vals[q]),4,0,TAU); x.fill(); x.stroke(); v.textContent=fmt(vals[q]); }
+    if(hi!=null){ x.strokeStyle='rgba(67,57,79,.55)'; x.lineWidth=1; x.beginPath(); x.moveTo(X(hi),top); x.lineTo(X(hi),bot); x.stroke(); }
+  }
+}
+// --- teleport
+const regionEls=REGIONS.map(r=>{ const b=document.createElement('button'); b.className='region'; b.innerHTML='<b></b><span class="num"></span><small></small>'; b.firstChild.textContent=r.name; b.onclick=()=>goTo(r); $('regionList').append(b); return b; });
+// --- add puppet
+REGIONS.forEach((r,i)=>$('aRegion').append(opt(i,r.name))); SHAPES.forEach((s,i)=>$('aShape').append(opt(i,s))); $('aShape').parentElement.hidden=SHAPES.length<2;
+const draft={hue:200,shape:0,speed:1,size:1,sight:1};
+slider('aSliders','Color',0,359,1,draft.hue,v=>v+'°',v=>draft.hue=v);
+for(const t of ['speed','size','sight']) slider('aSliders',t[0].toUpperCase()+t.slice(1),LIMITS[t][0],LIMITS[t][1],.05,1,times,v=>draft[t]=v);
+$('aShape').onchange=e=>draft.shape=+e.target.value;
+$('aGo').onclick=()=>{ const r=REGIONS[$('aRegion').value]; if(r.puppets.length+r.eggs.length>=r.max){ $('aMsg').textContent=`${r.name} is full (${r.max} puppets and eggs). Try another region.`; return; }
+  const p=addPuppet(r,{...draft},{sex:$('aSex').value,age:CONFIG.growUpTime}); select(p); cam.to={x:p.x,y:p.y,z:1.2}; $('aMsg').textContent=`${p.name} now lives in ${r.name}.`; };
+const dummy={x:150,y:235,g:draft,age:1e3,act:'idle',food:1e3,water:1e3,hop:null,face:1,blink:1,seed:0,want:null};
+function drawPreview(now){ const c=$('preview'),x=c.getContext('2d'); x.clearRect(0,0,300,260); x.save(); x.translate(150,235); x.scale(2.4,2.4); x.translate(-150,-235); dummy.blink=mod(now,3.5)-.12; drawPuppet(x,dummy,now,1); x.restore(); }
+// --- decorate
+for(const d of [...DECOS,'remove']){ const b=document.createElement('button'); b.dataset.d=d; const c=document.createElement('canvas'); c.width=c.height=120; const x=c.getContext('2d'); x.scale(1.5,1.5);
+  if(d==='remove'){ x.strokeStyle='#a33d3d'; x.lineWidth=7; x.lineCap='round'; x.beginPath(); x.moveTo(26,26); x.lineTo(54,54); x.moveTo(54,26); x.lineTo(26,54); x.stroke(); } else { x.translate(40,72); x.scale(.8,.8); drawDeco(x,{x:0,y:0,type:d}); }
+  b.append(c,d==='rock'?'Stone':d[0].toUpperCase()+d.slice(1)); b.setAttribute('aria-pressed',false); b.onclick=()=>setTool(tool===d?null:d); $('decoGrid').append(b); }
+function setTool(t){ tool=t; for(const b of $('decoGrid').children) b.setAttribute('aria-pressed',b.dataset.d===t); cv.classList.toggle('placing',!!t); }
+$('decoClear').onclick=()=>{ for(let i=decorations.length;i--;) if(!decorations[i].natural) decorations.splice(i,1); saveDeco(); };
+// --- settings
+for(const t of ['speed','size','sight']) slider('costSliders',t[0].toUpperCase()+t.slice(1)+' cost',0,2,.1,CONFIG.cost[t],times,v=>CONFIG.cost[t]=v);
+for(const t of ['predators','rocks']) slider('chainSliders',t[0].toUpperCase()+t.slice(1),0,3,.25,1,times,v=>CONFIG.amount[t]=v);
+slider('evoSliders','Mutation',0,.3,.01,CONFIG.mutation,v=>Math.round(v*100)+'%',v=>CONFIG.mutation=v);
+$('rescue').checked=CONFIG.rescueEggs; $('rescue').onchange=e=>CONFIG.rescueEggs=e.target.checked;
+// --- code
+async function copyText(t){ try { await navigator.clipboard.writeText(t); return true; } catch { const a=document.createElement('textarea'); a.value=t; document.body.append(a); a.select(); const ok=document.execCommand('copy'); a.remove(); return ok; } }
+$('askCopy').onclick=async()=>{ const q=$('ask').value.trim(); if(!q){ $('askMsg').textContent='Write your request first.'; return; }
+  const ok=await copyText(`Please change my Puppet Isles game.\nFile: ${decodeURIComponent(location.pathname).replace(/^\/(?=[A-Z]:)/i,'')}\n\nWhat I want:\n${q}\n\nMy current settings:\n${JSON.stringify(CONFIG)}`);
+  $('askMsg').textContent=ok?'Copied. Paste it into your Claude chat.':'Copying was blocked. Select your text and copy it by hand.'; };
+const EXAMPLES={
+  'Give Qatar a feast':"// Fill every bush in Qatar\nfor (const bush of G.region('Qatar').bushes) bush.berries = bush.max;\nreturn 'Qatar is full of berries';",
+  'Make Japan super fast':"// Change the speed of every puppet in Japan\nfor (const p of G.region('Japan').puppets) p.g.speed = 2.2;\nreturn 'Zoom!';",
+  'Skip to winter':"// Move time forward to the next winter\nwhile (G.day().season.name !== 'Winter') G.time += 10;\nreturn 'Brr';",
+  'Find the biggest puppet':"const big = G.puppets().sort((a, b) => b.g.size - a.g.size)[0];\nG.select(big);\nreturn big.name + ' lives in ' + big.region.name;"};
+for(const k in EXAMPLES) $('examples').append(opt(k,k)); $('examples').onchange=e=>$('code').value=EXAMPLES[e.target.value]; $('code').value=EXAMPLES['Give Qatar a feast'];
+$('run').onclick=()=>{ try { const v=new Function('G',$('code').value)(G); $('codeOut').textContent=v===undefined?'Done.':String(v); } catch(e){ $('codeOut').textContent='Error: '+e.message; } updateSide(); };
+
+/* G is what code in the Code tab can use */
+const G={ CONFIG,REGIONS,SEASONS,addCritter,decorations,selected:null,totals,kill,addPuppet,mixGenes,step,
+  get time(){return time}, set time(v){time=v}, day:dayInfo, region:n=>REGIONS.find(r=>r.name===n), puppets:()=>REGIONS.flatMap(r=>r.puppets), select, goTo, setSpeed, openTab, cam };
+window.G=G;
+
+function updateInspect(){
+  const p=G.selected, box=$('inspect'); box.hidden=!p; if(!p) return;
+  if(p.kind){ const K=KINDS[p.kind]; lastInspect='';
+    if(!box.querySelector('[data-c="'+p.id+'"]')){ box.innerHTML=`<button class="x" aria-label="Close">×</button><h2 data-c="${p.id}">${p.name}</h2><div class="hint" data-k="info"></div><div style="font-size:14px;margin:6px 0">Eats <b>${K.prey.toLowerCase()}</b>, eaten by <b>${K.fear.toLowerCase()}</b><br><span data-k="fam"></span></div><button data-f>Follow</button>`;
+      box.querySelector('.x').onclick=()=>select(null); box.querySelector('[data-f]').onclick=()=>{ follow=!follow; updateInspect(); }; }
+    const s=p.dead?'Gone':p.act==='sleep'?'Sleeping':p.act==='eat'?'Eating':p.want==='hunt'?'Hungry and hunting':p.want==='flee'?'Running away':'Wandering';
+    box.querySelector('[data-k=info]').textContent=`${K.label}, ${p.region.name}. ${s}.`; box.querySelector('[data-k=fam]').textContent=`${p.meals} ${p.meals===1?'meal':'meals'} so far`; box.querySelector('[data-f]').setAttribute('aria-pressed',follow); return; }
+  const key=p.id+(p.dead?'d':'');
+  if(lastInspect!==key){ lastInspect=key;
+    const par=o=>o?`<button data-p="${o.id}">${o.name}</button>`:'';
+    box.innerHTML=`<button class="x" aria-label="Close">×</button><h2>${p.name}</h2><div class="hint" data-k="info"></div>
+      ${p.dead?'':['Food','Water','Health'].map(n=>`<div class="bar"><span>${n}</span><div><i data-b="${n}"></i></div><span data-v="${n}"></span></div>`).join('')}
+      <div style="font-size:14px;margin:6px 0">Speed <b>${p.g.speed.toFixed(2)}</b> · Size <b>${p.g.size.toFixed(2)}</b> · Sight <b>${p.g.sight.toFixed(2)}</b><br><span data-k="fam"></span></div>
+      <div class="row">${p.dead?'':'<button data-f>Follow</button>'}${par(p.mother)}${par(p.father)}</div>`;
+    box.querySelector('.x').onclick=()=>select(null); const f=box.querySelector('[data-f]'); if(f) f.onclick=()=>{ follow=!follow; updateInspect(); };
+    for(const b of box.querySelectorAll('[data-p]')) b.onclick=()=>{ const q=G.puppets().find(o=>o.id===+b.dataset.p); if(q){ select(q); cam.to={x:q.x,y:q.y,z:cam.z}; } else { b.disabled=true; b.textContent+=' (gone)'; } }; }
+  const doing={sleep:'Sleeping',eat:'Eating',drink:'Drinking',love:'In love'}[p.act]||{food:'Looking for food',water:'Looking for water',love:'Looking for a mate',flee:'Running from a predator'}[p.want]||'Wandering';
+  box.querySelector('[data-k=info]').textContent=`${p.sex==='F'?'Female':'Male'} ${isAdult(p)?'adult':'baby'}, ${(p.age/CONFIG.dayLength).toFixed(1)} days old, ${p.region.name}. ${p.dead?(p.cause==='eaten'?'Eaten by a predator':'Died of '+(p.cause==='other'?'another cause':p.cause))+'.':doing+'.'}`;
+  box.querySelector('[data-k=fam]').textContent=`Generation ${p.gen}, ${p.kids} ${p.kids===1?'child':'children'}${p.mother?'. Parents:':'. No known parents.'}`;
+  if(!p.dead){ const c=cap(p); for(const [n,v] of [['Food',p.food/c],['Water',p.water/c],['Health',p.health/100]]){ box.querySelector(`[data-b=${n}]`).style.width=v*100+'%'; box.querySelector(`[data-v=${n}]`).textContent=Math.round(v*100)+'%'; } box.querySelector('[data-f]').setAttribute('aria-pressed',follow); }
+}
+function updateSide(){
+  const D=dayInfo(); $('clock').textContent=`Year ${D.year}, ${D.season.name}, day ${D.day%CONFIG.daysPerSeason+1} of ${CONFIG.daysPerSeason}, ${D.night>.5?'night':'daytime'}`;
+  updateInspect(); drawMini();
+  if(tab==='stats'){ const s=$('scope').value, rs=s==='all'?REGIONS:[REGIONS[+s]], n=rs.reduce((a,r)=>a+r.puppets.length,0), e=rs.reduce((a,r)=>a+r.eggs.length,0); $('popBig').textContent=n+(n===1?' puppet':' puppets'); $('popSub').textContent=`${e} ${e===1?'egg':'eggs'}${s==='all'?'':`. Room for ${rs[0].min} to ${rs[0].max} puppets.`}`;
+    $('deaths').textContent=`All regions so far: ${totals.born} hatched. Deaths: ${totals['old age']} old age, ${totals.hunger} hunger, ${totals.thirst} thirst, ${totals.eaten} eaten by predators.`; drawCharts(); }
+  if(tab==='teleport') REGIONS.forEach((r,i)=>{ const s=summarize(r.puppets,[r]), b=regionEls[i]; b.children[1].textContent=`${s.pop} / ${r.max}`; b.children[2].textContent=`Speed ${s.speed.toFixed(2)}, size ${s.size.toFixed(2)}, sight ${s.sight.toFixed(2)}. ${s.rock} rocks, ${s.predator} predators`; });
+}
+
+/* ============================================================ start */
+REGIONS.forEach(setupRegion);
+const saved=store.get('puppet-isles-deco'); if(Array.isArray(saved)) for(const d of saved) if(DECOS.includes(d.type)&&isFinite(d.x)&&isFinite(d.y)) decorations.push({id:decoId++,type:d.type,x:d.x,y:d.y});
+setSpeed(1); sample(); openTab('stats');
+last=performance.now(); let debt=0, sideT=0;
+function frame(ms){
+  const dt=Math.min(.1,(ms-last)/1000); last=ms; debt+=dt*speed; const t0=performance.now();
+  while(debt>=1/30){ step(1/30); sample(); debt-=1/30; if(performance.now()-t0>24){ debt=0; break; } }
+  moveCamera(dt); render(ms/1000); sideT+=dt; if(sideT>.25){ sideT=0; updateSide(); } if(tab==='add') drawPreview(ms/1000);
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
