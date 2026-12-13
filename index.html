@@ -28,10 +28,15 @@ h1{font-size:20px;margin:0}
 button,select,input[type=text],textarea{font:inherit;color:inherit;background:var(--card);border:2px solid var(--line);border-radius:10px;padding:6px 10px}
 button{cursor:pointer;font-weight:600}button:hover{border-color:var(--accent)}
 button[aria-pressed=true],button[aria-selected=true]{background:var(--accent-bg);border-color:var(--accent)}
+button:disabled{cursor:default;color:var(--soft);border-color:var(--line)}
 button.main{background:var(--accent);border-color:var(--accent);color:#fff;width:100%;padding:9px}
 :focus-visible{outline:3px solid #e39a3b;outline-offset:1px}
-[role=tablist]{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;padding:0 16px 12px;border-bottom:2px solid var(--line)}
-[role=tablist] button{padding:6px 2px;font-size:14px}
+[role=tablist]{display:flex;flex-wrap:wrap;gap:6px;padding:0 16px 12px;border-bottom:2px solid var(--line)}
+[role=tablist] button{flex:1 1 22%;padding:6px 4px;font-size:14px;white-space:nowrap}
+#hud{position:absolute;top:12px;left:50%;transform:translateX(-50%);width:min(430px,calc(100% - 24px));padding:10px 14px;background:var(--card);border:3px solid var(--ink);border-radius:16px}
+#hud h2{font-size:17px;margin:0 0 4px}#hud .row{margin-top:8px}#hud .act{flex:1}
+#kinds{display:grid;grid-template-columns:repeat(3,1fr);gap:7px;margin-bottom:12px}#kinds button{padding:6px 4px;font-size:14px}#kinds canvas{display:block;width:86px;height:80px;margin:0 auto 2px}
+kbd{font:600 12px Consolas,monospace;border:2px solid var(--line);border-radius:6px;padding:1px 6px;background:var(--card)}
 [role=tabpanel]{flex:1;overflow:auto;padding:14px 16px 24px}
 [role=tabpanel] h2{font-size:15px;margin:18px 0 6px}[role=tabpanel] h2:first-child{margin-top:0}
 p{margin:0 0 10px}.hint{color:var(--soft);font-size:13.5px}
@@ -52,6 +57,7 @@ textarea{width:100%;min-height:110px;resize:vertical}textarea.code{font:13px/1.4
 <body>
 <main id="stage">
   <canvas id="world" aria-label="The puppet world. Move the mouse to an edge to look around, scroll to zoom, click a puppet to inspect it."></canvas>
+  <section id="hud" hidden aria-label="You are playing"></section>
   <section id="inspect" hidden aria-label="Selected puppet"></section>
   <canvas id="mini" width="384" height="250" aria-label="Map. Click to jump."></canvas>
 </main>
@@ -69,6 +75,20 @@ textarea{width:100%;min-height:110px;resize:vertical}textarea.code{font:13px/1.4
     <p class="hint" id="popSub"></p>
     <div id="charts"></div>
     <p class="hint" id="deaths"></p>
+  </div>
+  <div role="tabpanel" id="tab-play" hidden>
+    <h2>Who do you want to be?</h2>
+    <div id="kinds" role="group" aria-label="Character"></div>
+    <label>Region<select id="pRegion"></select></label>
+    <button class="main" id="pGo">Play</button>
+    <p></p><button id="pSel" style="width:100%">Play as the one I clicked</button>
+    <p class="hint" id="pMsg" role="status"></p>
+    <h2>Controls</h2>
+    <p>Move: <kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd>, the arrow keys, or hold the mouse where you want to go.</p>
+    <p>Eat, drink, or make an egg: <kbd>Space</kbd></p>
+    <p class="hint">While you play, the Teleport tab takes you to another region.</p>
+    <h2>How to survive</h2>
+    <p id="pTips"></p>
   </div>
   <div role="tabpanel" id="tab-teleport" hidden><p class="hint">Click a region to go there.</p><div id="regionList"></div></div>
   <div role="tabpanel" id="tab-add" hidden>
@@ -130,6 +150,7 @@ const CONFIG = {
   predatorHunger: 50,       // seconds between meals
   predatorStarve: 260,      // a predator dies after this long without food
   rockHunger: 100,
+  playerBoost: 1.25,        // how much farther you hop than others when you play
 
 };
 const SEASONS = [
@@ -274,7 +295,7 @@ function addCritter(r,kind,o={}){
 }
 function removeCritter(c){ if(c.dead) return; c.dead=true; c.region.ghosts.push({x:c.x,y:c.y,t:0,s:bodySize(c)}); }
 function restock(r,dt){ // rocks slowly reappear, and predators sprout if a region has too few
-  for(const k of ['rock','predator']){ const m=maxOf(r,k); let extra=countOf(r,k)-m; for(const c of r.critters) if(extra>0&&c.kind===k&&!c.dead){ removeCritter(c); extra--; } }
+  for(const k of ['rock','predator']){ const m=maxOf(r,k); let extra=countOf(r,k)-m; for(const c of r.critters) if(extra>0&&c.kind===k&&!c.dead&&c!==player){ removeCritter(c); extra--; } }
   const mr=maxOf(r,'rock'); if(countOf(r,'rock')<mr){ r.rockT+=dt; if(r.rockT>120/mr){ r.rockT=0; addCritter(r,'rock'); } }
   if(countOf(r,'predator')<maxOf(r,'predator')/2){ r.sproutT+=dt; if(r.sproutT>40){ r.sproutT=0; addCritter(r,'predator'); } }
 }
@@ -286,21 +307,26 @@ function stepCritter(c,dt,D){
   if(c.act==='sleep'){ if(D.night<.5&&D.f<.5){ c.act='idle'; c.actT=rand(0,1); } return; }
   if(c.actT>0){ c.actT-=dt; if(c.actT>0) return; c.act='idle'; }
   c.want=null;
+  if(c===player) return playerTurn(c);
   if(D.night>.5){ c.act='sleep'; c.goal=null; return; }
   const sight=CONFIG.sightPixels;
   if(!rock){ const t=nearest(c,r.critters,o=>o.kind==='rock'&&o.full<0&&!o.dead&&o.act!=='sleep',95); if(t){ c.want='flee'; c.goal=null; return hopTo(c,awayFrom(c,t)); } }
   // people are never hunted below a region's minimum, and the last predator is safe from rocks
   if(c.full<0 && (rock ? countOf(r,'predator')>1 : r.puppets.length>r.min)){
     c.want='hunt';
-    const q=nearest(c, rock?r.critters:r.puppets, o=>!o.dead&&(!rock||o.kind==='predator'), sight);
+    const q=nearest(c, rock?r.critters:r.puppets, o=>!o.dead&&(!rock||o.kind==='predator')&&fair(o), sight);
     if(q){ if(dist(c,q)<(bodySize(c)+bodySize(q))*.42+6){
-        rock?removeCritter(q):kill(q,'eaten'); c.meals++; c.full=rock?CONFIG.rockHunger:CONFIG.predatorHunger; c.act='eat'; c.actT=1.3; c.want=null; c.goal=null; c.face=q.x>c.x?1:-1;
-        if(c.meals%(rock?1:2)===0 && countOf(r,c.kind)<maxOf(r,c.kind)) addCritter(r,c.kind,{x:c.x,y:c.y});
-        return; }
+        return eatPrey(c,q); }
       c.goal=null; return hopTo(c,{x:q.x,y:q.y,stop:8}); } }
   if(!c.goal||dist(c,c.goal)<24||R()<.02){ if(c.goal&&R()<.6){ c.goal=null; c.actT=rand(.5,2.5); return; } c.goal={...landPoint(r),stop:4}; }
   hopTo(c,c.goal);
 }
+function eatPrey(c,q){
+  const r=c.region, rock=c.kind==='rock';
+  rock?removeCritter(q):kill(q,'eaten'); c.meals++; c.full=rock?CONFIG.rockHunger:CONFIG.predatorHunger; c.act='eat'; c.actT=c===player?.6:1.3; c.want=null; c.goal=null; c.face=q.x>c.x?1:-1;
+  if(c.meals%(rock?1:2)===0 && countOf(r,c.kind)<maxOf(r,c.kind)) addCritter(r,c.kind,{x:c.x,y:c.y});
+}
+function startLove(p,m){ for(const [a,b] of [[p,m],[m,p]]){ a.hop=null; a.act='love'; a.actT=1.7; a.mate=b; a.goal=null; a.want='love'; a.face=b.x>a.x?1:-1; } }
 const awayFrom=(p,t)=>{ const a=Math.atan2(p.y-t.y,p.x-t.x); return {x:p.x+Math.cos(a)*200,y:p.y+Math.sin(a)*200,stop:0}; };
 function moveHop(p,dt){
   if(!p.hop) return false; const h=p.hop; h.t+=dt/h.dur; const u=clamp((h.t-.22)/.56,0,1);
@@ -323,6 +349,7 @@ function stepPuppet(p,dt,D){
 
   if(moveHop(p,dt)) return;
   if(p.act==='sleep'){ if((D.night<.5&&D.f<.5)||((p.food<c*.2||p.water<c*.2))) { p.act='idle'; p.actT=rand(0,1); } return; }
+  if(p===player&&p.act==='drink'&&p.actT<4.3&&moveInput()) p.actT=0;   // walking away stops drinking
   if(p.actT>0){ p.actT-=dt;
     if(p.act==='drink'){ const w=p.ref, n=Math.min(26*dt,w.water,c-p.water); w.water-=n; p.water+=n; if(w.water<5||p.water>=c*.98) p.actT=0; }
     if(p.actT>0) return;
@@ -330,6 +357,7 @@ function stepPuppet(p,dt,D){
     if(p.act==='love') finishLove(p);
     p.act='idle';
   }
+  if(p===player) return playerTurn(p);
   think(p,c,D);
 }
 function nearest(p,list,ok,range){ let b=null,bd=range; for(const o of list){ const d=Math.hypot(o.x-p.x,o.y-p.y)-(o.r||0); if(d<bd&&ok(o)){b=o;bd=d;} } return b; }
@@ -343,15 +371,15 @@ function think(p,c,D){
   if(seekWater||(w<.4&&!seekFood)){ p.want='water'; const q=nearest(p,r.ponds,o=>o.water>60,sight);
     if(q){ if(dist(p,q)<pondR(q)+reach+10){ p.act='drink'; p.actT=5; p.ref=q; p.face=q.x>p.x?1:-1; p.goal=null; return; } goal={x:q.x,y:q.y,stop:pondR(q)+reach+5}; } }
   else if(seekFood){ p.want='food'; const b=nearest(p,r.bushes,o=>o.berries>0,sight);
-    const k=f<.5&&countOf(r,'rock')>2?nearest(p,r.critters,o=>o.kind==='rock'&&!o.dead,sight):null;
+    const k=f<.5&&countOf(r,'rock')>2?nearest(p,r.critters,o=>o.kind==='rock'&&!o.dead&&fair(o),sight):null;
     if(k&&(!b||dist(p,k)<dist(p,b))){ if(dist(p,k)<reach+bodySize(k)*.4+8){ removeCritter(k); p.food=Math.min(c,p.food+30); p.act='eat'; p.actT=1; p.face=k.x>p.x?1:-1; p.goal=null; return; } goal={x:k.x,y:k.y,stop:reach+8}; }
     else if(b){ if(dist(p,b)<reach+26){ b.berries--; b.wob=1; p.act='eat'; p.actT=.55; p.face=b.x>p.x?1:-1; p.goal=null; return; } goal={x:b.x,y:b.y,stop:reach+20}; } }
   else if(f<.92 && nearest(p,r.bushes,o=>o.berries>2,reach+28)){ const b=nearest(p,r.bushes,o=>o.berries>2,reach+28); b.berries--; b.wob=1; p.act='eat'; p.actT=.55; return; }
   else if(ready(p) && r.puppets.length+r.eggs.length<r.max){ p.want='love';
-    const m=nearest(p,r.puppets,o=>o.sex!==p.sex&&ready(o),sight*1.3);
+    const m=nearest(p,r.puppets,o=>o.sex!==p.sex&&o!==player&&ready(o),sight*1.3);
     if(m){ const near=(bodySize(p)+bodySize(m))*.5+8;
       if(dist(p,m)<near){ if(m.hop){ p.act='idle'; p.actT=.12; return; }
-        for(const [a,b] of [[p,m],[m,p]]){ a.act='love'; a.actT=1.7; a.mate=b; a.goal=null; a.want='love'; a.face=b.x>a.x?1:-1; } return; }
+        startLove(p,m); return; }
       goal={x:m.x,y:m.y,stop:near-4}; } }
   if(goal) p.goal=null; else {
     if(!p.goal||dist(p,p.goal)<24||R()<.02){ if(!p.want&&p.goal&&R()<.6){ p.goal=null; p.act='idle'; p.actT=rand(.5,2); return; } p.goal={...landPoint(r),stop:4}; }
@@ -370,6 +398,39 @@ function hopTo(p,goal){
   const o=nearest(p,r.puppets,q=>q!==p&&q!==p.mate,20); if(o){ const s=p.id>o.id?7:-7, x=hit.x+s,y=hit.y+s*.5; if(onLand(r,x,y)&&!r.ponds.some(w=>Math.hypot(w.x-x,w.y-y)<pondR(w)+4)) hit={x,y}; }
   if(Math.abs(hit.x-p.x)>3) p.face=hit.x>p.x?1:-1;
   p.hop={t:0,dur:rand(.5,.58),x0:p.x,y0:p.y,x1:hit.x,y1:hit.y,h:(12+len*.42)};
+}
+/* ---- playing as a character ---- */
+let player=null, wantAct=false, playStart=0;
+const fair=o=>o!==player||time-playStart>6;   // nobody can eat you in your first 6 seconds
+const digesting=p=>p.kind&&p.meals&&p.full>(p.kind==='rock'?CONFIG.rockHunger:CONFIG.predatorHunger)-6;
+function moveInput(){ // direction from the keys, or toward a held mouse button
+  let x=(keys.ArrowRight||keys.d?1:0)-(keys.ArrowLeft||keys.a?1:0), y=(keys.ArrowDown||keys.s?1:0)-(keys.ArrowUp||keys.w?1:0);
+  if(!x&&!y&&mouse.down&&player){ const q=toWorld(mouse.x,mouse.y); x=q.x-player.x; y=q.y-player.y; if(Math.hypot(x,y)<16) return null; }
+  const n=Math.hypot(x,y); return n?{x:x/n,y:y/n}:null;
+}
+function playerTurn(p){
+  p.act='idle'; p.want=null; p.goal=null;
+  if(wantAct){ wantAct=false; const a=playerAction(p); if(a) return a.run(); }
+  const v=moveInput(); if(!v) return;
+  const r=p.region, full=(30+6*p.g.size)*p.g.speed*Math.sqrt(grown(p))*CONFIG.playerBoost, a0=Math.atan2(v.y,v.x);
+  if(Math.abs(v.x)>.2) p.face=v.x>0?1:-1;
+  for(const t of [0,.5,-.5,1,-1]) for(const len of [full,full*.45]){ const x=p.x+Math.cos(a0+t)*len, y=p.y+Math.sin(a0+t)*len;
+    if(!onLand(r,x,y)||r.ponds.some(w=>{ const n=Math.hypot(w.x-x,w.y-y); return n<pondR(w)+4&&n<dist(p,w); })) continue;
+    p.hop={t:0,dur:.42,x0:p.x,y0:p.y,x1:x,y1:y,h:12+len*.4}; return; }
+}
+function playerAction(p){ // the best thing Space can do right now
+  const r=p.region, reach=bodySize(p)*.4;
+  if(p.kind){ if(digesting(p)) return null; const rock=p.kind==='rock'; let best=null,bd=1e9; for(const q of rock?r.critters:r.puppets){ if(q.dead||(rock&&q.kind!=='predator')) continue; const d=dist(p,q)-(bodySize(p)+bodySize(q))*.42-24; if(d<0&&d<bd){best=q;bd=d;} }
+    return best&&{label:'Eat '+best.name,run:()=>eatPrey(p,best)}; }
+  const c=cap(p), f=p.food/c, w=p.water/c, opts=[];
+  if(f<.95){
+    const k=nearest(p,r.critters,o=>o.kind==='rock'&&!o.dead,reach+50), b=nearest(p,r.bushes,o=>o.berries>0,reach+42);
+    if(k) opts.push({v:1-f+.05,label:'Eat a rock',run(){ removeCritter(k); p.food=Math.min(c,p.food+30); p.act='eat'; p.actT=.6; }});
+    if(b) opts.push({v:1-f,label:'Eat a berry',run(){ b.berries--; b.wob=1; p.act='eat'; p.actT=.4; }}); }
+  const q=w<.96&&r.ponds.find(o=>o.water>20&&dist(p,o)<pondR(o)+reach+26);
+  if(q) opts.push({v:1-w,label:'Drink',run(){ p.act='drink'; p.actT=5; p.ref=q; p.face=q.x>p.x?1:-1; }});
+  if(ready(p)&&r.puppets.length+r.eggs.length<r.max){ const m=nearest(p,r.puppets,o=>o.sex!==p.sex&&ready(o),bodySize(p)+50); if(m) opts.push({v:.45,label:'Make an egg with '+m.name,run:()=>startLove(p,m)}); }
+  return opts.sort((a,b)=>b.v-a.v)[0]||null;
 }
 function finishLove(p){
   const m=p.mate; p.mate=null; p.want=null; p.cool=p.sex==='F'?38:14; p.food*=p.sex==='F'?.8:.92; p.kids++;
@@ -499,6 +560,7 @@ function resize(){ const b=$('stage').getBoundingClientRect(); DPR=Math.min(2,de
 new ResizeObserver(()=>{ resize(); if(last) render(last/1000); }).observe($('stage')); resize();
 const toWorld=(sx,sy)=>({x:(sx-W/2)/cam.z+cam.x,y:(sy-H/2)/cam.z+cam.y});
 function moveCamera(dt){
+  if(player&&!player.dead){ const k=1-Math.exp(-dt*6); cam.x+=(player.x-cam.x)*k; cam.y+=(player.y-cam.y)*k; cam.to=null; return; }
   if(cam.to){ const k=1-Math.exp(-dt*5); cam.x+=(cam.to.x-cam.x)*k; cam.y+=(cam.to.y-cam.y)*k; cam.z+=(cam.to.z-cam.z)*k; if(Math.hypot(cam.to.x-cam.x,cam.to.y-cam.y)<2) cam.to=null; }
   let vx=0,vy=0; const E=70;
   if(mouse.in&&mouse.moved&&!mouse.down){ if(mouse.x<E)vx=-(1-mouse.x/E); else if(mouse.x>W-E)vx=1-(W-mouse.x)/E; if(mouse.y<E)vy=-(1-mouse.y/E); else if(mouse.y>H-E)vy=1-(H-mouse.y)/E; }
@@ -535,6 +597,7 @@ function render(now){
 
   ents.sort((p,q)=>p[0]-q[0]);
   for(const [,k,o] of ents) k===0?drawBush(x,o,now):k===1?drawEgg(x,o,now):k===2?drawPuppet(x,o,now,cam.z):k===3?drawDeco(x,o,D.night):k===4?drawCritter(x,o,now,cam.z):drawGhost(x,o);
+  if(player&&!player.dead){ const s=bodySize(player), y=player.y-pose(player,now).z-s*1.3-12+(still?0:Math.sin(now*5)*4); x.beginPath(); x.moveTo(player.x-11,y-14); x.lineTo(player.x+11,y-14); x.lineTo(player.x,y); x.closePath(); x.lineJoin='round'; x.fillStyle='#ffd23f'; x.strokeStyle=INK; x.lineWidth=3; x.stroke(); x.fill(); }
   x.restore();
   if(D.night>0){ x.fillStyle=`rgba(52,48,110,${.42*D.night})`; x.fillRect(0,0,W,H); }
   if(D.season.bit&&!still){ x.fillStyle=D.season.bit; x.globalAlpha=.8; for(const q of bits){ const px=mod(q.x+now*q.v*.4+Math.sin(now+q.s)*.01,1)*W, py=mod(q.y+now*q.v,1)*H; x.beginPath(); x.arc(px,py,q.s,0,TAU); x.fill(); } x.globalAlpha=1; }
@@ -553,12 +616,12 @@ function drawMini(){
 /* ============================================================ mouse and keyboard */
 const keys={};
 const typing=()=>/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName||'');
-addEventListener('keydown',e=>{ if(typing()||e.ctrlKey||e.metaKey) return; keys[e.key.length===1?e.key.toLowerCase():e.key]=true; if(e.key==='Escape'){ setTool(null); select(null); } });
+addEventListener('keydown',e=>{ if(typing()||e.ctrlKey||e.metaKey) return; if(player&&(e.key===' '||e.key.startsWith('Arrow'))){ e.preventDefault(); if(e.key===' '&&!e.repeat) act(); } keys[e.key.length===1?e.key.toLowerCase():e.key]=true; if(e.key==='Escape'){ setTool(null); select(null); } });
 addEventListener('keyup',e=>{ delete keys[e.key.length===1?e.key.toLowerCase():e.key]; }); addEventListener('blur',()=>{ for(const k in keys) delete keys[k]; mouse.in=false; });
 const at=e=>{ const b=cv.getBoundingClientRect(); mouse.x=e.clientX-b.left; mouse.y=e.clientY-b.top; };
 cv.addEventListener('pointerdown',e=>{ at(e); document.activeElement?.blur?.(); mouse.down={x:mouse.x,y:mouse.y,cx:cam.x,cy:cam.y,drag:false}; cv.setPointerCapture(e.pointerId); });
-cv.addEventListener('pointermove',e=>{ at(e); mouse.in=e.pointerType==='mouse'; mouse.moved=true; const d=mouse.down; if(d){ if(!d.drag&&Math.hypot(mouse.x-d.x,mouse.y-d.y)>5){ d.drag=true; follow=false; cam.to=null; cv.classList.add('dragging'); } if(d.drag){ cam.x=d.cx-(mouse.x-d.x)/cam.z; cam.y=d.cy-(mouse.y-d.y)/cam.z; } } });
-cv.addEventListener('pointerup',e=>{ at(e); const d=mouse.down; mouse.down=null; cv.classList.remove('dragging'); if(d&&!d.drag) click(toWorld(mouse.x,mouse.y)); });
+cv.addEventListener('pointermove',e=>{ at(e); mouse.in=e.pointerType==='mouse'; mouse.moved=true; const d=mouse.down; if(d&&!player){ if(!d.drag&&Math.hypot(mouse.x-d.x,mouse.y-d.y)>5){ d.drag=true; follow=false; cam.to=null; cv.classList.add('dragging'); } if(d.drag){ cam.x=d.cx-(mouse.x-d.x)/cam.z; cam.y=d.cy-(mouse.y-d.y)/cam.z; } } });
+cv.addEventListener('pointerup',e=>{ at(e); const d=mouse.down; mouse.down=null; cv.classList.remove('dragging'); if(d&&!d.drag&&(!player||tool)) click(toWorld(mouse.x,mouse.y)); });
 cv.addEventListener('pointercancel',()=>{ mouse.down=null; cv.classList.remove('dragging'); });
 cv.addEventListener('pointerleave',()=>mouse.in=false);
 cv.addEventListener('wheel',e=>{ e.preventDefault(); at(e); const q=toWorld(mouse.x,mouse.y); cam.to=null; cam.z=clamp(cam.z*Math.exp(-e.deltaY*.0012),.13,2.6); if(!follow){ const n=toWorld(mouse.x,mouse.y); cam.x+=q.x-n.x; cam.y+=q.y-n.y; } },{passive:false});
@@ -571,14 +634,16 @@ function click(q){
   select(best);
 }
 function select(p){ G.selected=p; follow=false; lastInspect=''; updateInspect(); }
-function goTo(r){ follow=false; cam.to={x:r.x,y:r.y,z:clamp(Math.min(W/(r.rx*2.3),H/(r.ry*2.5)),.35,1.1)}; }
+function goTo(r){
+  if(player){ const p=player, k=p.kind?'critters':'puppets'; if(p.region===r) return; p.region[k]=p.region[k].filter(o=>o!==p); r[k].push(p); Object.assign(p,landPoint(r),{region:r,hop:null,act:'idle',actT:0,mate:null}); cam.x=p.x; cam.y=p.y; return; }
+  follow=false; cam.to={x:r.x,y:r.y,z:clamp(Math.min(W/(r.rx*2.3),H/(r.ry*2.5)),.35,1.1)}; }
 
 /* ============================================================ sidebar */
 const opt=(v,t)=>{ const o=document.createElement('option'); o.value=v; o.textContent=t; return o; };
 let speed=1, tab='stats', lastInspect='';
 for(const [v,t] of [[0,'Pause'],[1,'1×'],[2,'2×'],[5,'5×'],[10,'10×']]){ const b=document.createElement('button'); b.textContent=t; b.dataset.v=v; b.onclick=()=>setSpeed(v); $('speeds').append(b); }
 function setSpeed(v){ speed=v; for(const b of $('speeds').children) b.setAttribute('aria-pressed',+b.dataset.v===v); }
-const TABS={stats:'Stats',teleport:'Teleport',add:'Add puppet',decorate:'Decorate',settings:'Settings',code:'Code'};
+const TABS={stats:'Stats',play:'Play',teleport:'Teleport',add:'Add puppet',decorate:'Decorate',settings:'Settings',code:'Code'};
 for(const k in TABS){ const b=document.createElement('button'); b.role='tab'; b.textContent=TABS[k]; b.id='t-'+k; b.setAttribute('aria-controls','tab-'+k); $('tab-'+k).setAttribute('aria-labelledby',b.id); b.onclick=()=>openTab(k); $('tabs').append(b); }
 function openTab(k){ tab=k; for(const n in TABS){ $('tab-'+n).hidden=n!==k; $('t-'+n).setAttribute('aria-selected',n===k); } if(k!=='decorate') setTool(null); updateSide(); }
 
@@ -608,6 +673,42 @@ function drawCharts(){
       const q=hi??vals.length-1; x.fillStyle='#2f7f86'; x.strokeStyle='#fffaf4'; x.beginPath(); x.arc(clamp(X(q),4,pw),Y(vals[q]),4,0,TAU); x.fill(); x.stroke(); v.textContent=fmt(vals[q]); }
     if(hi!=null){ x.strokeStyle='rgba(67,57,79,.55)'; x.lineWidth=1; x.beginPath(); x.moveTo(X(hi),top); x.lineTo(X(hi),bot); x.stroke(); }
   }
+}
+// --- play
+const ROLE={ person:{label:'Person',tip:'Eat berries or rocks and drink from ponds. Stay away from the flower predators. When you are well fed, find a partner and make an egg.'},
+  rock:{label:'Rock',tip:'Hunt the flower predators. Each one you eat makes a new rock. Watch out for very hungry people, because they eat rocks.'},
+  predator:{label:'Predator',tip:'Hunt people before you run out of food. Every second meal grows a new predator. People are easiest to catch while they sleep at night. Stay away from rocks.'} };
+let role='person', hudKey='';
+const roleOf=p=>p.kind||'person', listOf=(r,k)=>k==='person'?r.puppets:r.critters.filter(c=>c.kind===k);
+for(const k in ROLE){ const b=document.createElement('button'); b.dataset.k=k; const c=document.createElement('canvas'); c.width=172; c.height=160; b.append(c,ROLE[k].label); b.onclick=()=>setRole(k); $('kinds').append(b); }
+function setRole(k){ role=k; for(const b of $('kinds').children) b.setAttribute('aria-pressed',b.dataset.k===k); $('pTips').textContent=ROLE[k].tip; $('pGo').textContent='Play as a '+ROLE[k].label.toLowerCase(); }
+REGIONS.forEach((r,i)=>$('pRegion').append(opt(i,r.name))); setRole('person');
+function drawRoles(now){ for(const b of $('kinds').children){ const x=b.firstChild.getContext('2d'), k=b.dataset.k, d={x:43,y:72,g:{hue:200,size:1,speed:1,sight:1},age:1e3,act:'idle',hop:null,face:1,blink:1,seed:0,want:null,food:1e3,water:1e3,kind:k==='person'?undefined:k}; x.setTransform(2,0,0,2,0,0); x.clearRect(0,0,86,80); k==='person'?drawPuppet(x,d,now,.3):drawCritter(x,d,now,.3); } }
+function startPlay(p){
+  if(!p||p.dead){ $('pMsg').textContent='That one is gone. Pick another.'; return; }
+  player=p; playStart=time; wantAct=false; p.act='idle'; p.actT=0; p.goal=null; p.mate=null; p.want=null; setTool(null); select(null); follow=false; hudKey='';
+  cam.x=p.x; cam.y=p.y; cam.z=Math.max(cam.z,1.4); setSpeed(1); setRole(roleOf(p)); $('pMsg').textContent=''; document.activeElement?.blur?.(); updateHud();
+}
+function stopPlay(){ player=null; hudKey=''; updateHud(); }
+function act(){ if(player&&!player.dead&&speed) wantAct=true; }
+$('pGo').onclick=()=>{ const r=REGIONS[$('pRegion').value], l=listOf(r,role).filter(p=>!p.dead&&p!==player), grownUps=l.filter(isAdult).filter(p=>p.kind||p.age<CONFIG.lifespan*.4);
+  startPlay(pick(grownUps.length?grownUps:l)||(role==='person'?addPuppet(r,starterGenes(r,r.id*36),{age:CONFIG.growUpTime}):addCritter(r,role,{age:99}))); };
+$('pSel').onclick=()=>{ if(!G.selected) $('pMsg').textContent='First click someone in the world, then press this button.'; else startPlay(G.selected); };
+function updateHud(){
+  const p=player, box=$('hud'); box.hidden=!p; if(!p) return;
+  const key=p.id+(p.dead?'d':''), days=((time-playStart)/CONFIG.dayLength).toFixed(1);
+  if(p.dead){ if(hudKey===key) return; hudKey=key;
+    const why=p.kind==='rock'?'A hungry person ate you.':p.kind==='predator'?(p.full<-CONFIG.predatorStarve?'You ran out of food.':'A rock ate you.'):p.cause==='eaten'?'A predator ate you.':p.cause==='old age'?'You died of old age. Well done!':`You died of ${p.cause}.`;
+    const kid=p.kind?null:p.region.puppets.find(o=>!o.dead&&(o.mother?.id===p.id||o.father?.id===p.id));
+    box.innerHTML=`<h2>${why}</h2><div role="status">You played ${p.name} for ${days} days${p.kind?` and had ${p.meals} ${p.meals===1?'meal':'meals'}`:` and had ${p.kids} ${p.kids===1?'child':'children'}`}.</div><div class="row">${kid?`<button data-a="kid">Play as your child ${kid.name}</button>`:''}<button data-a="again">Play again</button><button data-a="stop">Just watch</button></div>`;
+    const on=(a,f)=>{ const b=box.querySelector(`[data-a=${a}]`); if(b) b.onclick=f; }; on('kid',()=>startPlay(kid)); on('again',()=>{ $('pRegion').value=p.region.id; setRole(roleOf(p)); $('pGo').onclick(); }); on('stop',stopPlay); return; }
+  const c=p.kind?1:cap(p), bars=p.kind==='rock'?[]:p.kind?[['Food',clamp((p.full+CONFIG.predatorStarve)/(CONFIG.predatorHunger+CONFIG.predatorStarve),0,1)]]:[['Food',p.food/c],['Water',p.water/c],['Health',p.health/100]];
+  if(hudKey!==key){ hudKey=key;
+    box.innerHTML=`<h2>You are ${p.name}, a ${p.kind||(p.sex==='F'?'female person':'male person')}</h2>${bars.map(([n])=>`<div class="bar"><span>${n}</span><div><i data-b="${n}"></i></div><span data-v="${n}"></span></div>`).join('')}<div class="row"><button class="act" data-a="act"></button><button data-a="stop">Stop playing</button></div>`;
+    box.querySelector('[data-a=act]').onclick=e=>{ act(); e.currentTarget.blur(); }; box.querySelector('[data-a=stop]').onclick=stopPlay; }
+  for(const [n,v] of bars){ box.querySelector(`[data-b=${n}]`).style.width=v*100+'%'; box.querySelector(`[data-v=${n}]`).textContent=Math.round(v*100)+'%'; }
+  const a=playerAction(p), b=box.querySelector('[data-a=act]'), busy={eat:'Eating',drink:'Drinking',love:'Making an egg'}[p.act];
+  b.disabled=!a||!!busy; const label=busy||(a?'Space: '+a.label:digesting(p)?'Digesting':p.kind?`Find a ${p.kind==='rock'?'predator':'person'} to eat`:p.water<c*.5&&p.water<p.food?'Find a pond to drink':p.food<c*.6?'Find food':ready(p)&&p.region.puppets.length+p.region.eggs.length>=p.region.max?'Too crowded here for eggs':ready(p)?'Find a partner':'Explore'); if(b.textContent!==label) b.textContent=label;
 }
 // --- teleport
 const regionEls=REGIONS.map(r=>{ const b=document.createElement('button'); b.className='region'; b.innerHTML='<b></b><span class="num"></span><small></small>'; b.firstChild.textContent=r.name; b.onclick=()=>goTo(r); $('regionList').append(b); return b; });
@@ -647,7 +748,7 @@ $('run').onclick=()=>{ try { const v=new Function('G',$('code').value)(G); $('co
 
 /* G is what code in the Code tab can use */
 const G={ CONFIG,REGIONS,SEASONS,addCritter,decorations,selected:null,totals,kill,addPuppet,mixGenes,step,
-  get time(){return time}, set time(v){time=v}, day:dayInfo, region:n=>REGIONS.find(r=>r.name===n), puppets:()=>REGIONS.flatMap(r=>r.puppets), select, goTo, setSpeed, openTab, cam };
+  get time(){return time}, set time(v){time=v}, day:dayInfo, region:n=>REGIONS.find(r=>r.name===n), puppets:()=>REGIONS.flatMap(r=>r.puppets), select, goTo, setSpeed, play:startPlay, stopPlay, get player(){return player}, openTab, cam };
 window.G=G;
 
 function updateInspect(){
@@ -687,7 +788,7 @@ last=performance.now(); let debt=0, sideT=0;
 function frame(ms){
   const dt=Math.min(.1,(ms-last)/1000); last=ms; debt+=dt*speed; const t0=performance.now();
   while(debt>=1/30){ step(1/30); sample(); debt-=1/30; if(performance.now()-t0>24){ debt=0; break; } }
-  moveCamera(dt); render(ms/1000); sideT+=dt; if(sideT>.25){ sideT=0; updateSide(); } if(tab==='add') drawPreview(ms/1000);
+  moveCamera(dt); render(ms/1000); sideT+=dt; if(sideT>.25){ sideT=0; updateSide(); } if(tab==='add') drawPreview(ms/1000); if(tab==='play') drawRoles(ms/1000); updateHud();
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
